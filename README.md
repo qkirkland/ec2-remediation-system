@@ -65,7 +65,7 @@ instance, centralizing the issue in the IT Service Management system.
 
 ### Outcome and Remediation Process
 
-* When an EC2 instance fails, here's how the new system automates the response:*
+*When an EC2 instance fails, here's how the new system automates the response:*
 
 - Detection: The AWS Integration Server detects the failure and updates the EC2 Instance table
 in ServiceNow, changing its status to "OFF."
