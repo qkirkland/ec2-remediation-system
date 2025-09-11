@@ -86,7 +86,7 @@ process is logged for auditing and review in the Remediation Log table.
 **Optimization**
 
 The final system was optimized for both efficiency and user experience. The Flow Designer
-workflow now uses a robust for every update trigger that guarantees it will run for every state
+workflow now uses a robust *for every update* trigger that guarantees it will run for every state
 change. The Slack notification was optimized with a direct hyperlink for one-click access to the
 knowledge article, enhancing the DevOps team's workflow.
 
