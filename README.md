@@ -36,6 +36,12 @@ Auth Credentials. This setup allows the system to make authenticated API calls f
 - Knowledge Base Integration: A knowledge article containing remediation steps, was created
 and configured to be discoverable by AI Search.
 
+<img width="1277" height="522" alt="Screen Shot 2025-09-11 at 9 47 39 PM" src="https://github.com/user-attachments/assets/72b2d942-9c5c-4cb7-a64f-73991438aa7d" />
+
+<img width="1588" height="580" alt="Screen Shot 2025-09-11 at 9 50 30 PM" src="https://github.com/user-attachments/assets/3081efb0-fb4b-4a0f-b252-3ec1f8acf07c" />
+
+<img width="1587" height="774" alt="Screen Shot 2025-09-11 at 9 50 48 PM" src="https://github.com/user-attachments/assets/e26017bc-41f7-41e8-9ba8-f12a0da33525" />
+
 **2. DevOps Team Workflow**
 
 - One-Click Remediation: I implemented a client-side UI Action named Trigger EC2 Remediation
@@ -45,6 +51,8 @@ directly from the ServiceNow record.
 - Server-Side Logic: The UI Action (button) calls a server-side Script Include named
 EC2RemediationHelper. This script is responsible for making the API call to the AWS Integration
 Server to restart the failed instance and for logging the attempt in the Remediation Log table.
+
+<img width="1602" height="78" alt="Screen Shot 2025-09-11 at 9 54 26 PM" src="https://github.com/user-attachments/assets/d1cc0367-1539-41a3-b43a-a2f49c707c7a" />
 
 
 **3. Automated Incident Response**
@@ -62,6 +70,8 @@ they need to resolve the issue without manual searching.
 
 - Incident Creation: Finally, the flow automatically creates an incident record for the failed EC
 instance, centralizing the issue in the IT Service Management system.
+
+<img width="1830" height="760" alt="Screen Shot 2025-09-11 at 9 57 14 PM" src="https://github.com/user-attachments/assets/dcdd4409-375d-4c76-9592-2cd246e61507" />
 
 ### Outcome and Remediation Process
 
@@ -83,6 +93,8 @@ knowledge article recommends clicking the "Trigger EC2 Remediation" button.
 - Resolution: Clicking the button makes a REST API call to restart the instance. The entire
 process is logged for auditing and review in the Remediation Log table.
 
+<img width="911" height="164" alt="Screen Shot 2025-09-11 at 9 57 51 PM" src="https://github.com/user-attachments/assets/ee9d5af5-78d0-49b4-9f7b-17779a8c1b4d" />
+
 **Optimization**
 
 The final system was optimized for both efficiency and user experience. The Flow Designer
@@ -98,4 +110,7 @@ automating key steps, preventing future service disruptions like the one that oc
 The diagram.png file shows the seamless flow from EC2 failure detection to automated incident
 creation, AI-powered guidance, and one-click manual remediation, with all actions logged for
 auditing.
+
+<img width="1217" height="864" alt="Diagram" src="https://github.com/user-attachments/assets/5dda22c1-91e0-4176-b7d3-3d406a5d4ed2" />
+
 
