@@ -1,0 +1,944 @@
+<?xml version="1.0" encoding="UTF-8"?><unload unload_date="2025-09-12 03:02:43">
+<sys_remote_update_set action="INSERT_OR_UPDATE">
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<application_name>EC2 Monitoring and Remediation</application_name>
+<application_scope>x_snc_ec2_monito_0</application_scope>
+<application_version>1.0.0</application_version>
+<collisions/>
+<commit_date/>
+<deleted/>
+<description/>
+<inserted/>
+<name>ec2-remediation-system</name>
+<origin_sys_id/>
+<parent display_value=""/>
+<release_date/>
+<remote_base_update_set display_value=""/>
+<remote_parent_id/>
+<remote_sys_id>f08330339f7322107f4460e2b824ab53</remote_sys_id>
+<state>loaded</state>
+<summary/>
+<sys_class_name>sys_remote_update_set</sys_class_name>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>1a1001fb9fb322107f4460e2b824abf4</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<update_set display_value=""/>
+<update_source display_value=""/>
+<updated/>
+</sys_remote_update_set>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_script_include_2247120b9fb362107f4460e2b824ab8c</name>
+<payload>&lt;?xml version="1.0" encoding="UTF-8"?&gt;&lt;record_update table="sys_script_include"&gt;&lt;sys_script_include action="INSERT_OR_UPDATE"&gt;&lt;access&gt;package_private&lt;/access&gt;&lt;active&gt;true&lt;/active&gt;&lt;api_name&gt;x_snc_ec2_monito_0.EC2RemediationHelper&lt;/api_name&gt;&lt;caller_access/&gt;&lt;client_callable&gt;true&lt;/client_callable&gt;&lt;description/&gt;&lt;mobile_callable&gt;false&lt;/mobile_callable&gt;&lt;name&gt;EC2RemediationHelper&lt;/name&gt;&lt;sandbox_callable&gt;false&lt;/sandbox_callable&gt;&lt;script&gt;&lt;![CDATA[var EC2RemediationHelper = Class.create();
+EC2RemediationHelper.prototype = Object.extendsObject(
+  global.AbstractAjaxProcessor,
+  {
+    triggerRemediation: function () {
+      var ec2SysId = this.getParameter('sysparm_ec2_sys_id');
+
+      try {
+        gs.info('EC2RemediationHelper: ec2SysId=' + ec2SysId);
+
+        if (!ec2SysId) {
+          return JSON.stringify({
+            success: false,
+            message: 'Missing required parameter: sysparm_ec2_sys_id',
+          });
+        }
+
+        // Look up the EC2 instance record
+        var ec2Gr = new GlideRecord('x_snc_ec2_monito_0_ec2_instance');
+        if (!ec2Gr.get(ec2SysId)) {
+          return JSON.stringify({
+            success: false,
+            message: 'EC2 Instance record not found',
+          });
+        }
+
+        var instanceId = ec2Gr.getValue('instance_id');
+        gs.info('EC2RemediationHelper: Found instanceId=' + instanceId);
+
+        // Get credentials from connection store
+        var aliasGr = new GlideRecord('sys_alias');
+        aliasGr.addQuery('name', 'AWS Integration Server C C Alias');
+        aliasGr.query();
+        aliasGr.next();
+        var aliasSysId = aliasGr.getUniqueValue();
+
+        var connectionInfo =
+          new sn_cc.ConnectionInfoProvider().getConnectionInfoByDomain(
+            aliasSysId,
+            'global'
+          );
+        var username = connectionInfo.getCredentialAttribute('user_name');
+        var password = connectionInfo.getCredentialAttribute('password');
+        var connectionUrl = connectionInfo.getAttribute('connection_url');
+
+        // Make API call
+        var request = new sn_ws.RESTMessageV2();
+        request.setEndpoint(connectionUrl);
+        request.setHttpMethod('POST');
+        request.setBasicAuth(username, password);
+        request.setRequestHeader('Content-Type', 'application/json');
+        request.setRequestHeader('Accept', 'application/json');
+
+        var requestBody = JSON.stringify({instance_id: instanceId});
+        request.setRequestBody(requestBody);
+
+        var startTime = new Date().getTime();
+        var response = request.execute();
+        var endTime = new Date().getTime();
+        var responseTime = endTime - startTime;
+
+        var httpStatusCode = response.getStatusCode();
+        var responseBody = response.getBody();
+        var errorMessage = response.getErrorMessage();
+        var isSuccess = httpStatusCode &gt;= 200 &amp;&amp; httpStatusCode &lt; 300;
+
+        gs.info(
+          'EC2RemediationHelper: API Response - Status: ' +
+            httpStatusCode +
+            ', Body: ' +
+            responseBody
+        );
+
+        // error message with details
+        var fullErrorMessage = null;
+        if (!isSuccess) {
+          fullErrorMessage = 'API call failed - HTTP ' + httpStatusCode;
+          if (errorMessage) {
+            fullErrorMessage += '\nError: ' + errorMessage;
+          }
+          if (responseBody) {
+            fullErrorMessage += '\nResponse: ' + responseBody;
+          }
+        }
+
+        // Create remediation log entry
+        var logGr = new GlideRecord('x_snc_ec2_monito_0_remediation_log');
+        logGr.initialize();
+        logGr.setValue('ec2_instance', ec2SysId);
+        logGr.setValue('attempted_status', 'On');
+        logGr.setValue('timestamp', new GlideDateTime());
+        logGr.setValue('request_payload', requestBody);
+        logGr.setValue('success', isSuccess);
+        logGr.setValue('response_payload', responseBody);
+        logGr.setValue('http_status_code', httpStatusCode);
+        logGr.setValue('response_time_ms', responseTime);
+
+        if (fullErrorMessage) {
+          logGr.setValue('error_message', fullErrorMessage);
+        }
+
+        var logId = logGr.insert();
+        gs.info('Created log entry: ' + logId);
+
+        return JSON.stringify({
+          success: isSuccess,
+          message: isSuccess
+            ? 'Instance start request sent successfully!'
+            : fullErrorMessage,
+          log_id: logId,
+          instance_id: instanceId,
+          http_status: httpStatusCode,
+          response_time_ms: responseTime,
+        });
+      } catch (e) {
+        var errorMsg = 'Exception in triggerRemediation: ' + e.message;
+        var stackTrace = e.stack || 'Stack trace not available';
+
+        gs.error('EC2RemediationHelper error: ' + errorMsg);
+        gs.error('Stack trace: ' + stackTrace);
+
+        // Log error with full stack trace
+        var errorLogGr = new GlideRecord('x_snc_ec2_monito_0_remediation_log');
+        errorLogGr.initialize();
+        errorLogGr.setValue('ec2_instance', ec2SysId || 'unknown');
+        errorLogGr.setValue('attempted_status', 'On');
+        errorLogGr.setValue('timestamp', new GlideDateTime());
+        errorLogGr.setValue('success', false);
+        errorLogGr.setValue(
+          'response_payload',
+          'Exception: ' + errorMsg + '\n\nStack Trace:\n' + stackTrace
+        );
+        errorLogGr.setValue(
+          'error_message',
+          errorMsg + '\n\nStack Trace:\n' + stackTrace
+        );
+        errorLogGr.setValue('http_status_code', 0);
+        errorLogGr.setValue('response_time_ms', 0);
+        errorLogGr.insert();
+
+        return JSON.stringify({
+          success: false,
+          message: errorMsg,
+          stack_trace: stackTrace,
+        });
+      }
+    },
+
+    type: 'EC2RemediationHelper',
+  }
+);]]&gt;&lt;/script&gt;&lt;sys_class_name&gt;sys_script_include&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:29:43&lt;/sys_created_on&gt;&lt;sys_id&gt;2247120b9fb362107f4460e2b824ab8c&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name&gt;EC2RemediationHelper&lt;/sys_name&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy&gt;read&lt;/sys_policy&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name&gt;sys_script_include_2247120b9fb362107f4460e2b824ab8c&lt;/sys_update_name&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:29:43&lt;/sys_updated_on&gt;&lt;/sys_script_include&gt;&lt;/record_update&gt;</payload>
+<payload_hash>-252307463</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>121001fb9fb322107f4460e2b824abf7</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb0c5ca0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>EC2RemediationHelper</target_name>
+<type>Script Include</type>
+<update_domain>global</update_domain>
+<update_guid>8244b0b3b673221019a3e53b69e46c8b</update_guid>
+<update_guid_history>8244b0b3b673221019a3e53b69e46c8b:-252307463,eca75e0bdfb36210ac07cfaaee14ba4c:-252307463</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_db_object_1df492839fb362107f4460e2b824abcd</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_db_object"><sys_db_object action="INSERT_OR_UPDATE"><access>public</access><actions_access>false</actions_access><alter_access>false</alter_access><caller_access/><client_scripts_access>false</client_scripts_access><configuration_access>false</configuration_access><create_access>false</create_access><create_access_controls>true</create_access_controls><delete_access>false</delete_access><filter_extension/><is_extendable>false</is_extendable><label>Remediation Log</label><live_feed_enabled>false</live_feed_enabled><name>x_snc_ec2_monito_0_remediation_log</name><number_ref/><provider_class/><read_access>true</read_access><scriptable_table>false</scriptable_table><super_class/><sys_class_name>sys_db_object</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:18:25</sys_created_on><sys_id>1df492839fb362107f4460e2b824abcd</sys_id><sys_mod_count>0</sys_mod_count><sys_name>Remediation Log</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_db_object_1df492839fb362107f4460e2b824abcd</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:18:25</sys_updated_on><update_access>false</update_access><user_role display_value="x_snc_ec2_monito_0.remediation_log_user" name="x_snc_ec2_monito_0.remediation_log_user">3a82f0439f3722107f4460e2b824ab36</user_role><ws_access>true</ws_access></sys_db_object></record_update>]]></payload>
+<payload_hash>-481973457</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>161001fb9fb322107f4460e2b824abf6</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bbeb3e80000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_remediation_log</table>
+<target_name>Remediation Log</target_name>
+<type>Table</type>
+<update_domain>global</update_domain>
+<update_guid>70c77c7bc7732210572419e9db94c2ee</update_guid>
+<update_guid_history>70c77c7bc7732210572419e9db94c2ee:-481973457,a3051e8360b36210c2d25ced3ee45438:-481973457</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>x_snc_ec2_monito_0_remediation_log_f5b538779f7322107f4460e2b824abb5</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="x_snc_ec2_monito_0_remediation_log"><x_snc_ec2_monito_0_remediation_log action="INSERT_OR_UPDATE"><attempted_status/><ec2_instance/><error_message/><http_status_code/><request_payload/><response_payload/><response_time/><success>false</success><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:17:29</sys_created_on><sys_id>f5b538779f7322107f4460e2b824abb5</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:17:29</sys_updated_on><timestamp/></x_snc_ec2_monito_0_remediation_log></record_update>]]></payload>
+<payload_hash>-1972467774</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>1610c1bf9fb322107f4460e2b824ab4f</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb6a4e50000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>f5b538779f7322107f4460e2b824abb5</target_name>
+<type>Remediation Log</type>
+<update_domain>global</update_domain>
+<update_guid>84c530f330732210160254ae235b7f9d</update_guid>
+<update_guid_history>84c530f330732210160254ae235b7f9d:-1972467774</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>incident_7a4fdb1f9fb362107f4460e2b824ab8c</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update sys_domain="global" table="incident"><incident action="INSERT_OR_UPDATE"><active>true</active><activity_due/><additional_assignee_list/><approval>not requested</approval><approval_history/><approval_set/><assigned_to/><assignment_group/><business_duration/><business_impact/><business_service/><business_stc/><calendar_duration/><calendar_stc/><caller_id display_value="Abel Tuter">62826bf03710200044e0bfc8bcbe5df1</caller_id><category>inquiry</category><cause/><caused_by/><child_incidents>0</child_incidents><close_code/><close_notes/><closed_at/><closed_by/><cmdb_ci display_value="">e4c4de439fb362107f4460e2b824ab8c</cmdb_ci><comments/><comments_and_work_notes/><company display_value="ACME South America">227cdfb03710200044e0bfc8bcbe5d6b</company><contact_type/><contract/><correlation_display/><correlation_id/><delivery_plan/><delivery_task/><description/><due_date/><escalation>0</escalation><expected_start/><follow_up/><group_list/><hold_reason/><impact>3</impact><incident_state>1</incident_state><knowledge>false</knowledge><location/><made_sla>true</made_sla><notify>1</notify><number>INC0010045</number><opened_at>2025-09-11 01:21:16</opened_at><opened_by display_value="System Administrator">6816f79cc0a8016401c5a33be04be441</opened_by><order/><origin_id/><origin_table/><parent/><parent_incident/><priority>5</priority><problem_id/><reassignment_count>0</reassignment_count><rejection_goto/><reopen_count>0</reopen_count><reopened_by/><reopened_time/><resolved_at/><resolved_by/><rfc/><route_reason/><service_offering/><severity>3</severity><short_description>EC2 Instance: Codon-175-9 is down.</short_description><skills/><sla_due/><sn_esign_document/><sn_esign_esignature_configuration/><state>1</state><subcategory/><sys_class_name>incident</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-11 01:21:16</sys_created_on><sys_domain>global</sys_domain><sys_domain_path>/</sys_domain_path><sys_id>7a4fdb1f9fb362107f4460e2b824ab8c</sys_id><sys_mod_count>1</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:27:02</sys_updated_on><task_effective_number>INC0010045</task_effective_number><time_worked/><universal_request/><upon_approval>proceed</upon_approval><upon_reject>cancel</upon_reject><urgency>3</urgency><user_input/><variables/><watch_list/><wf_activity/><work_end/><work_notes/><work_notes_list/><work_start/></incident></record_update>]]></payload>
+<payload_hash>564652755</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>1a1001fb9fb322107f4460e2b824abf5</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bbf663b0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>INC0010045</target_name>
+<type>Incident</type>
+<update_domain>global</update_domain>
+<update_guid>44f7f0fb49732210be88b3284755072b</update_guid>
+<update_guid_history>44f7f0fb49732210be88b3284755072b:564652755</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_ui_list_x_snc_ec2_monito_0_remediation_log_null</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update><sys_ui_list parent="" relationship="" sys_domain="global" table="x_snc_ec2_monito_0_remediation_log" version="2" view=""><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>ec2_instance</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>0</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>c8a574779f7322107f4460e2b824abb2</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>attempted_status</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>1</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>dca574779f7322107f4460e2b824abb2</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>success</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>2</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d0a574779f7322107f4460e2b824abb3</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>timestamp</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>3</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d4a574779f7322107f4460e2b824abb3</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>request_payload</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>4</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d8a574779f7322107f4460e2b824abb3</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>response_payload</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>5</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>dca574779f7322107f4460e2b824abb3</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>response_time</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>6</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d0a574779f7322107f4460e2b824abb4</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>http_status_code</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>7</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d4a574779f7322107f4460e2b824abb4</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>error_message</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>8</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d8a574779f7322107f4460e2b824abb4</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>sys_created_on</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>9</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>dca574779f7322107f4460e2b824abb4</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>sys_created_by</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>10</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d0a574779f7322107f4460e2b824abb5</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>sys_updated_on</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>11</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d4a574779f7322107f4460e2b824abb5</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>sys_updated_by</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>12</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>d8a574779f7322107f4460e2b824abb5</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list_element action="INSERT_OR_UPDATE"><average_value>false</average_value><element>sys_mod_count</element><list_id display_value="x_snc_ec2_monito_0_remediation_log" element="NULL" name="x_snc_ec2_monito_0_remediation_log" parent="NULL" relationship="NULL" sys_domain="global" view="Default view">40a574779f7322107f4460e2b824abb2</list_id><max_value>false</max_value><min_value>false</min_value><position>13</position><sum>false</sum><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_id>dca574779f7322107f4460e2b824abb5</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on></sys_ui_list_element><sys_ui_list action="INSERT_OR_UPDATE"><average_value>false</average_value><element/><max_value>false</max_value><min_value>false</min_value><name>x_snc_ec2_monito_0_remediation_log</name><parent/><position/><relationship/><sum>false</sum><sys_class_name>sys_ui_list</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-12 02:16:57</sys_created_on><sys_domain>global</sys_domain><sys_domain_path>/</sys_domain_path><sys_id>40a574779f7322107f4460e2b824abb2</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_remediation_log</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_ui_list_x_snc_ec2_monito_0_remediation_log_null</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-12 02:16:57</sys_updated_on><sys_user/><view display_value="Default view" name="NULL">Default view</view><view_name/></sys_ui_list></sys_ui_list></record_update>]]></payload>
+<payload_hash>-1380459940</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>1a10c1bf9fb322107f4460e2b824ab4e</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb629a10000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_remediation_log</table>
+<target_name>Remediation Log</target_name>
+<type>List Layout</type>
+<update_domain>global</update_domain>
+<update_guid>54a574770c732210ae0057409dcc72b8</update_guid>
+<update_guid_history>54a574770c732210ae0057409dcc72b8:-1380459940,07a39e8fe673621019aff77bfc88517b:560694086</update_guid_history>
+<update_set display_value=""/>
+<view>Default view</view>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_4fe934839f7722107f4460e2b824ab82</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description/><local_or_existing>Local</local_or_existing><name>EC2RemediationHelper</name><operation display_value="execute">execute</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-09 18:40:17</sys_created_on><sys_id>4fe934839f7722107f4460e2b824ab82</sys_id><sys_mod_count>0</sys_mod_count><sys_name>EC2RemediationHelper</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_4fe934839f7722107f4460e2b824ab82</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-09 18:40:17</sys_updated_on><type display_value="client_callable_script_include">client_callable_script_include</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>-955729473</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>1e1001fb9fb322107f4460e2b824abf7</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd6bbff0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>EC2RemediationHelper</table>
+<target_name>EC2RemediationHelper</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>1dcd343b1db322107621193e03360d4d</update_guid>
+<update_guid_history>1dcd343b1db322107621193e03360d4d:-955729473,43e93483f1772210fbd5b4e3b331b186:-955729473</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_d305da839fb362107f4460e2b824ab3a</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description>Default access control on x_snc_ec2_monito_0_remediation_log</description><local_or_existing>Local</local_or_existing><name>x_snc_ec2_monito_0_remediation_log</name><operation display_value="delete">delete</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:18:26</sys_created_on><sys_id>d305da839fb362107f4460e2b824ab3a</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_remediation_log</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_d305da839fb362107f4460e2b824ab3a</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:18:26</sys_updated_on><type display_value="record">record</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>-1688079077</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>1e10c1bf9fb322107f4460e2b824ab4d</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd5471e0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_remediation_log</table>
+<target_name>x_snc_ec2_monito_0_remediation_log</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>c26d3cf7fcb322101891adaaba2f295f</update_guid>
+<update_guid_history>c26d3cf7fcb322101891adaaba2f295f:-1688079077,1705da837cb362107668ac5a6c78a587:-1688079077</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_alias_aa36388b9f3722107f4460e2b824abd2</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_alias"><sys_alias action="INSERT_OR_UPDATE"><configuration_template/><connection_type>http_connection</connection_type><id>x_snc_ec2_monito_0.AWS_Integration_Server_C_C_Alias</id><is_internal>false</is_internal><multiple_connections>false</multiple_connections><name>AWS Integration Server C C Alias</name><parent/><retry_policy display_value="Default HTTP Retry Policy">ef751ff07301330025d71afe2ff6a7f9</retry_policy><sys_class_name>sys_alias</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-09 18:25:03</sys_created_on><sys_id>aa36388b9f3722107f4460e2b824abd2</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0.AWS_Integration_Server_C_C_Alias</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_alias_aa36388b9f3722107f4460e2b824abd2</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-09 18:25:03</sys_updated_on><type>connection</type></sys_alias></record_update>]]></payload>
+<payload_hash>-1822615864</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>521001fb9fb322107f4460e2b824abf6</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb7dde90000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>x_snc_ec2_monito_0.AWS_Integration_Server_C_C_Alias</target_name>
+<type>Connection &amp; Credential Aliases</type>
+<update_domain>global</update_domain>
+<update_guid>6706b87709732210bd74af253f9dbb9f</update_guid>
+<update_guid_history>6706b87709732210bd74af253f9dbb9f:-1822615864,7366b48b8a372210de20580c50a8cde1:-1822615864</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>x_snc_ec2_monito_0_remediation_log_0f6635139f3722107f4460e2b824abbe</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="x_snc_ec2_monito_0_remediation_log"><x_snc_ec2_monito_0_remediation_log action="INSERT_OR_UPDATE"><attempted_status>On</attempted_status><ec2_instance display_value="Created 2025-09-10 01:17:09">e4c4de439fb362107f4460e2b824ab8c</ec2_instance><error_message/><http_status_code>201</http_status_code><request_payload>{"instance_id":"i-0566afcf28657c063"}</request_payload><response_payload>{"queued":true,"queue_id":1153,"status":"pending"}</response_payload><response_time/><success>true</success><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 17:43:05</sys_created_on><sys_id>0f6635139f3722107f4460e2b824abbe</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 17:43:05</sys_updated_on><timestamp>2025-09-10 17:43:05</timestamp></x_snc_ec2_monito_0_remediation_log></record_update>]]></payload>
+<payload_hash>1812944486</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>5210c1bf9fb322107f4460e2b824ab4f</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bbdade20000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>0f6635139f3722107f4460e2b824abbe</target_name>
+<type>Remediation Log</type>
+<update_domain>global</update_domain>
+<update_guid>60873cb7c17322105ae3bafe2e34b7f2</update_guid>
+<update_guid_history>60873cb7c17322105ae3bafe2e34b7f2:1812944486</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>http_connection_d707380f9f3722107f4460e2b824ab0f</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update sys_domain="global" table="http_connection"><http_connection action="INSERT_OR_UPDATE"><active>true</active><app_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</app_scope><application display_value="ALL">35aa573fd7802200bdbaee5b5e610375</application><base_path>/api/v1/queue/start</base_path><capabilities/><connection_alias display_value="x_snc_ec2_monito_0.AWS_Integration_Server_C_C_Alias">aa36388b9f3722107f4460e2b824abd2</connection_alias><connection_retries>0</connection_retries><connection_timeout/><connection_url>https://codon-staging.emaginelc.com/api/v1/queue/start</connection_url><credential display_value="AWS Integration Server Credentials">8e77384f9f3722107f4460e2b824abc0</credential><extended_attributes/><host>codon-staging.emaginelc.com</host><is_internal>false</is_internal><mid_cluster/><mid_protocol_profile/><mid_selection>auto_select</mid_selection><mid_server/><mutual_auth>false</mutual_auth><name>AWS Integration Server Connection</name><order>100</order><port/><protocol>https</protocol><protocol_profile/><sys_class_name>http_connection</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-09 18:28:30</sys_created_on><sys_domain>global</sys_domain><sys_domain_path>/</sys_domain_path><sys_id>d707380f9f3722107f4460e2b824ab0f</sys_id><sys_mod_count>1</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-09 18:32:10</sys_updated_on><url_builder>true</url_builder><use_mid>false</use_mid></http_connection><sys_variable_value action="delete_multiple" query="document_key=d707380f9f3722107f4460e2b824ab0f"/></record_update>]]></payload>
+<payload_hash>-543050262</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>561001fb9fb322107f4460e2b824abf5</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb8177c0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>AWS Integration Server Connection</target_name>
+<type>HTTP(s) Connection</type>
+<update_domain>global</update_domain>
+<update_guid>cb16f8777e73221062a64b5e1714ea1f</update_guid>
+<update_guid_history>cb16f8777e73221062a64b5e1714ea1f:-543050262</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_ui_action_428616879fb362107f4460e2b824ab49</name>
+<payload>&lt;?xml version="1.0" encoding="UTF-8"?&gt;&lt;record_update sys_domain="global" table="sys_ui_action"&gt;&lt;sys_ui_action action="INSERT_OR_UPDATE"&gt;&lt;action_name/&gt;&lt;active&gt;true&lt;/active&gt;&lt;client&gt;true&lt;/client&gt;&lt;client_script_v2&gt;&lt;![CDATA[function onClick(g_form) {
+
+}]]&gt;&lt;/client_script_v2&gt;&lt;comments/&gt;&lt;condition/&gt;&lt;form_action&gt;true&lt;/form_action&gt;&lt;form_button&gt;true&lt;/form_button&gt;&lt;form_button_v2&gt;false&lt;/form_button_v2&gt;&lt;form_context_menu&gt;false&lt;/form_context_menu&gt;&lt;form_link&gt;false&lt;/form_link&gt;&lt;form_menu_button_v2&gt;false&lt;/form_menu_button_v2&gt;&lt;form_style/&gt;&lt;format_for_configurable_workspace&gt;false&lt;/format_for_configurable_workspace&gt;&lt;hint/&gt;&lt;isolate_script&gt;true&lt;/isolate_script&gt;&lt;list_action&gt;false&lt;/list_action&gt;&lt;list_banner_button&gt;false&lt;/list_banner_button&gt;&lt;list_button&gt;false&lt;/list_button&gt;&lt;list_choice&gt;false&lt;/list_choice&gt;&lt;list_context_menu&gt;false&lt;/list_context_menu&gt;&lt;list_link&gt;false&lt;/list_link&gt;&lt;list_save_with_form_button&gt;false&lt;/list_save_with_form_button&gt;&lt;list_style/&gt;&lt;messages/&gt;&lt;name&gt;Trigger EC2 Remediation&lt;/name&gt;&lt;onclick&gt;trigger_EC2_Remediation()&lt;/onclick&gt;&lt;order&gt;100&lt;/order&gt;&lt;script&gt;&lt;![CDATA[function trigger_EC2_Remediation() {
+  var recordSysId = g_form.getUniqueValue();
+
+  if (!recordSysId) {
+    alert('Unable to get record ID');
+    return;
+  }
+
+  var ga = new GlideAjax('x_snc_ec2_monito_0.EC2RemediationHelper');
+  ga.addParam('sysparm_name', 'triggerRemediation');
+  ga.addParam('sysparm_ec2_sys_id', recordSysId);
+
+  ga.getXMLAnswer(function (answer) {
+    if (!answer) {
+      alert('No response from server. Check the Remediation Log for details.');
+      return;
+    }
+
+    if (answer.indexOf('"success":true') !== -1) {
+      alert('Remediation request submitted successfully!');
+    } else {
+      alert(
+        'Remediation request failed. Check the Remediation Log for error details.'
+      );
+    }
+
+    g_form.reload();
+  });
+}]]&gt;&lt;/script&gt;&lt;show_insert&gt;true&lt;/show_insert&gt;&lt;show_multiple_update&gt;false&lt;/show_multiple_update&gt;&lt;show_query&gt;false&lt;/show_query&gt;&lt;show_update&gt;true&lt;/show_update&gt;&lt;sys_class_name&gt;sys_ui_action&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:27:34&lt;/sys_created_on&gt;&lt;sys_domain&gt;global&lt;/sys_domain&gt;&lt;sys_domain_path&gt;/&lt;/sys_domain_path&gt;&lt;sys_id&gt;428616879fb362107f4460e2b824ab49&lt;/sys_id&gt;&lt;sys_mod_count&gt;1&lt;/sys_mod_count&gt;&lt;sys_name&gt;Trigger EC2 Remediation&lt;/sys_name&gt;&lt;sys_overrides/&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name&gt;sys_ui_action_428616879fb362107f4460e2b824ab49&lt;/sys_update_name&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:27:51&lt;/sys_updated_on&gt;&lt;table&gt;x_snc_ec2_monito_0_ec2_instance&lt;/table&gt;&lt;ui11_compatible&gt;true&lt;/ui11_compatible&gt;&lt;ui16_compatible&gt;false&lt;/ui16_compatible&gt;&lt;/sys_ui_action&gt;&lt;/record_update&gt;</payload>
+<payload_hash>-1207139121</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>5610c1bf9fb322107f4460e2b824ab4e</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb038390000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_ec2_instance</table>
+<target_name>Trigger EC2 Remediation</target_name>
+<type>UI Action</type>
+<update_domain>global</update_domain>
+<update_guid>c924747312732210be9ba6f0517d467b</update_guid>
+<update_guid_history>c924747312732210be9ba6f0517d467b:-1207139121,d537dac75cb36210e86244fac8a54a01:-1207139121,81279ac72fb362104c72d9c137734262:-1386752490</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_261492039fb362107f4460e2b824ab3c</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description>Default access control on x_snc_ec2_monito_0_ec2_instance</description><local_or_existing>Local</local_or_existing><name>x_snc_ec2_monito_0_ec2_instance</name><operation display_value="write">write</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:14:18</sys_created_on><sys_id>261492039fb362107f4460e2b824ab3c</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_ec2_instance</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_261492039fb362107f4460e2b824ab3c</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:14:18</sys_updated_on><type display_value="record">record</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>1193713655</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>5a1001fb9fb322107f4460e2b824abf7</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd5b7e20000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_ec2_instance</table>
+<target_name>x_snc_ec2_monito_0_ec2_instance</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>c58d7cf7f2b3221044bb7ffb0896b907</update_guid>
+<update_guid_history>c58d7cf7f2b3221044bb7ffb0896b907:1193713655,ea1492032fb36210d9e1ff609731dd3e:1193713655</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_cf059a839fb362107f4460e2b824abfe</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description>Default access control on x_snc_ec2_monito_0_remediation_log</description><local_or_existing>Local</local_or_existing><name>x_snc_ec2_monito_0_remediation_log</name><operation display_value="create">create</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:18:25</sys_created_on><sys_id>cf059a839fb362107f4460e2b824abfe</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_remediation_log</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_cf059a839fb362107f4460e2b824abfe</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:18:25</sys_updated_on><type display_value="record">record</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>-1216309699</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>5a10c1bf9fb322107f4460e2b824ab4d</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd58f560000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_remediation_log</table>
+<target_name>x_snc_ec2_monito_0_remediation_log</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>e67dfcf7bab3221013cf22a1381986dd</update_guid>
+<update_guid_history>e67dfcf7bab3221013cf22a1381986dd:-1216309699,4b05da83bcb36210eb861f9f42abc801:-1216309699</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>basic_auth_credentials_8e77384f9f3722107f4460e2b824abc0</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update sys_domain="global" table="basic_auth_credentials"><basic_auth_credentials action="INSERT_OR_UPDATE"><active>true</active><application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application><applies_to>all</applies_to><authentication_key/><authentication_protocol/><classification>basic_auth</classification><context_name/><credential_id/><credential_storage_vault display_value="CyberArk">2bb9bebab7462010eca29a85de11a96d</credential_storage_vault><credential_store_type>other</credential_store_type><lookup_key>credential_id</lookup_key><mid_list/><name>AWS Integration Server Credentials</name><order>100</order><password>﷞﷟﷒cdf65e1a9fb322107f4460e2b824abf6﷬﷔1﷬﷭406b6EQalregX0rDnxvE3Q==o_-BhzxiGuq9WkQ_i_xBT8Ng2TDGcX4sVTqdng==﷮﷯</password><privacy_key/><privacy_protocol/><ssh_certificate/><ssh_passphrase/><ssh_private_key/><sys_class_name>basic_auth_credentials</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-09 18:32:01</sys_created_on><sys_domain>global</sys_domain><sys_domain_path>/</sys_domain_path><sys_id>8e77384f9f3722107f4460e2b824abc0</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-09 18:32:01</sys_updated_on><tag/><type>basic_auth</type><use_context>false</use_context><use_high_security>false</use_high_security><user_name>admin</user_name></basic_auth_credentials></record_update>]]></payload>
+<payload_hash>-1397432937</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>5e1001fb9fb322107f4460e2b824abf4</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb8ba360000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>AWS Integration Server Credentials</target_name>
+<type>Basic Auth Credentials</type>
+<update_domain>global</update_domain>
+<update_guid>9946bcb7607322103af6c43e06101bde</update_guid>
+<update_guid_history>9946bcb7607322103af6c43e06101bde:-1397432937</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments>removed Slack webhook.</comments>
+<name>sys_outbound_http_log_b64fdb1f9fb362107f4460e2b824ab8c</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_outbound_http_log"><sys_outbound_http_log action="INSERT_OR_UPDATE"><app_scope>sn_slack_ah</app_scope><hostname>hooks.slack.com</hostname><log_level>Basic</log_level><method>POST</method><mid_server/><path>/services/T02714LNB6G/B09CC0KMKEJ/HM2LxAp9SZXqyQombeK8S9fr</path><protocol>HTTP/1.1</protocol><request_body/><request_headers/><request_length>439</request_length><request_query/><response_body/><response_headers/><response_length>2</response_length><response_status>200</response_status><response_time>276</response_time><scheme>https</scheme><sequence>1746</sequence><session_id>glide.scheduler.worker.0</session_id><source_record>UNKNOWN</source_record><source_table>sys_hub_step_instance</source_table><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-11 01:21:16</sys_created_on><sys_id>b64fdb1f9fb362107f4460e2b824ab8c</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-11 01:21:16</sys_updated_on><system_id>kura-labs-jul-4728-0007.internal.cloudapp.net:labinstance001_443</system_id><transaction_id>ca4f5f1f9fb362107f4460e2b824ab59</transaction_id><transaction_name>Flow Engine Event Handler - system</transaction_name><url>https://hooks.slack.com/services/update_set_example/webhook/url</url><user_name>admin</user_name></sys_outbound_http_log></record_update>]]></payload>
+<payload_hash>1318662338</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>5e1001fb9fb322107f4460e2b824abf6</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bcc45620000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>b64fdb1f9fb362107f4460e2b824ab8c</target_name>
+<type>Outbound HTTP Log</type>
+<update_domain>global</update_domain>
+<update_guid>c62b70bf3f73221024c1a86d1dee28b8</update_guid>
+<update_guid_history>c62b70bf3f73221024c1a86d1dee28b8:1318662338</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_a61452039fb362107f4460e2b824abe1</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description>Default access control on x_snc_ec2_monito_0_ec2_instance</description><local_or_existing>Local</local_or_existing><name>x_snc_ec2_monito_0_ec2_instance</name><operation display_value="create">create</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:14:17</sys_created_on><sys_id>a61452039fb362107f4460e2b824abe1</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_ec2_instance</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_a61452039fb362107f4460e2b824abe1</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:14:17</sys_updated_on><type display_value="record">record</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>1556841639</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>921001fb9fb322107f4460e2b824abf8</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd61e440000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_ec2_instance</table>
+<target_name>x_snc_ec2_monito_0_ec2_instance</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>6f9db43b2bb32210cb867e7d5d451ce6</update_guid>
+<update_guid_history>6f9db43b2bb32210cb867e7d5d451ce6:1556841639,2a1452035fb3621081e01917ccfa6fe4:1556841639</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_e61492039fb362107f4460e2b824ab43</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description>Default access control on x_snc_ec2_monito_0_ec2_instance</description><local_or_existing>Local</local_or_existing><name>x_snc_ec2_monito_0_ec2_instance</name><operation display_value="delete">delete</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:14:18</sys_created_on><sys_id>e61492039fb362107f4460e2b824ab43</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_ec2_instance</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_e61492039fb362107f4460e2b824ab43</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:14:18</sys_updated_on><type display_value="record">record</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>-1391738231</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>9210c1bf9fb322107f4460e2b824ab4e</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd5df840000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_ec2_instance</table>
+<target_name>x_snc_ec2_monito_0_ec2_instance</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>af8df8f7bcb32210b6470256286544e9</update_guid>
+<update_guid_history>af8df8f7bcb32210b6470256286544e9:-1391738231,ae14920316b36210ac6a4bed2fe0e445:-1391738231</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_1305da839fb362107f4460e2b824ab33</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description>Default access control on x_snc_ec2_monito_0_remediation_log</description><local_or_existing>Local</local_or_existing><name>x_snc_ec2_monito_0_remediation_log</name><operation display_value="write">write</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:18:26</sys_created_on><sys_id>1305da839fb362107f4460e2b824ab33</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_remediation_log</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_1305da839fb362107f4460e2b824ab33</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:18:26</sys_updated_on><type display_value="record">record</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>943948653</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>961001fb9fb322107f4460e2b824abf7</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd516e10000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_remediation_log</table>
+<target_name>x_snc_ec2_monito_0_remediation_log</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>875dfc7756b322101f16246de335a933</update_guid>
+<update_guid_history>875dfc7756b322101f16246de335a933:943948653,d705da8381b3621082251f290fa01235:943948653</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_hub_flow_1e38564b9fb362107f4460e2b824ab4f</name>
+<payload>&lt;?xml version="1.0" encoding="UTF-8"?&gt;&lt;record_update sys_domain="global" table="sys_hub_flow"&gt;&lt;sys_hub_flow action="INSERT_OR_UPDATE"&gt;&lt;access&gt;public&lt;/access&gt;&lt;acls/&gt;&lt;active&gt;true&lt;/active&gt;&lt;annotation/&gt;&lt;attributes&gt;browserActivatedIn=chrome,integrationActivatedIn=standalone,labelCacheCleanUpExecuted=true,timeFromCreateToActivate=174868000,viewActivatedIn=naturalLanguage&lt;/attributes&gt;&lt;authored_on_release_version&gt;27000&lt;/authored_on_release_version&gt;&lt;callable_by_client_api&gt;false&lt;/callable_by_client_api&gt;&lt;category/&gt;&lt;copied_from/&gt;&lt;copied_from_name/&gt;&lt;description&gt;Monitors EC2 status for failures, creates an incident and sends Slack message with remediation guidance.&lt;/description&gt;&lt;display_name_after_preview/&gt;&lt;flow_priority&gt;MEDIUM&lt;/flow_priority&gt;&lt;generation_source/&gt;&lt;internal_name&gt;ec2_instance_remediation_and_incident_creation&lt;/internal_name&gt;&lt;label_cache&gt;[{"name":"Created or Updated_1.current.instance_name","label":"Trigger - Record Created or Updated➛EC2 Instance Record➛Instance Name","reference":"","reference_display":"Instance Name","type":"string","base_type":"string","parent_table_name":"x_snc_ec2_monito_0_ec2_instance","column_name":"instance_name","usedInstances":{"8f50356c-3b59-4071-adeb-d97e137d3697":["ah_message"],"654743c2-7d54-4627-bd05-d425d9d112be":["short_description"]}},{"name":"1e0a50cf-5693-465b-8393-c337b5970a52.slack_message","label":"1 - AI Search Custom➛Articles","reference_display":"Articles","type":"string","base_type":"string","usedInstances":{"8f50356c-3b59-4071-adeb-d97e137d3697":["ah_message"]},"attributes":{"uiType":"string","uiTypeLabel":"String","element_mapping_provider":"com.glide.flow_design.action.data.FlowDesignVariableMapper","pwd2droppable":"true","uiUniqueId":"2dc0c791-58bf-4282-bc2a-e4395c4094cf"}},{"name":"Created or Updated_1.current","label":"Trigger - Record Created or Updated➛EC2 Instance Record","reference":"x_snc_ec2_monito_0_ec2_instance","reference_display":"EC2 Instance","type":"reference","base_type":"reference","usedInstances":{"654743c2-7d54-4627-bd05-d425d9d112be":["cmdb_ci"]},"attributes":{}}]&lt;/label_cache&gt;&lt;master_snapshot&gt;effad6039ff362107f4460e2b824aba9&lt;/master_snapshot&gt;&lt;master_snapshot_digest/&gt;&lt;name&gt;EC2 Instance Remediation and Incident Creation&lt;/name&gt;&lt;natlang/&gt;&lt;outputs/&gt;&lt;pre_compiled&gt;false&lt;/pre_compiled&gt;&lt;remote_trigger_id&gt;2fb8bd579f3722107f4460e2b824ab15&lt;/remote_trigger_id&gt;&lt;run_as&gt;user&lt;/run_as&gt;&lt;run_with_roles/&gt;&lt;sc_callable&gt;false&lt;/sc_callable&gt;&lt;show_draft_actions&gt;false&lt;/show_draft_actions&gt;&lt;show_triggered_flows&gt;false&lt;/show_triggered_flows&gt;&lt;status&gt;draft&lt;/status&gt;&lt;substatus/&gt;&lt;sys_class_name&gt;sys_hub_flow&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:32:18&lt;/sys_created_on&gt;&lt;sys_domain&gt;global&lt;/sys_domain&gt;&lt;sys_domain_path&gt;/&lt;/sys_domain_path&gt;&lt;sys_id&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/sys_id&gt;&lt;sys_mod_count&gt;65&lt;/sys_mod_count&gt;&lt;sys_name&gt;EC2 Instance Remediation and Incident Creation&lt;/sys_name&gt;&lt;sys_overrides/&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name&gt;sys_hub_flow_1e38564b9fb362107f4460e2b824ab4f&lt;/sys_update_name&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:20:32&lt;/sys_updated_on&gt;&lt;type&gt;flow&lt;/type&gt;&lt;version&gt;2&lt;/version&gt;&lt;/sys_hub_flow&gt;&lt;sys_translated_text action="delete_multiple" query="documentkey=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_variable_value action="delete_multiple" query="document_key=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_flow_record_trigger action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;condition table="x_snc_ec2_monito_0_ec2_instance"&gt;instance_statusCHANGESTOOFF&lt;item endquery="false" field="instance_status" goto="false" newquery="false" operator="CHANGESTO" or="false" value="OFF"/&gt;&lt;/condition&gt;&lt;name/&gt;&lt;on_delete&gt;false&lt;/on_delete&gt;&lt;on_insert&gt;true&lt;/on_insert&gt;&lt;on_update&gt;true&lt;/on_update&gt;&lt;published_version/&gt;&lt;run_flow_in&gt;background&lt;/run_flow_in&gt;&lt;run_on_extended&gt;false&lt;/run_on_extended&gt;&lt;run_when_setting&gt;both&lt;/run_when_setting&gt;&lt;run_when_user_list/&gt;&lt;run_when_user_setting&gt;any&lt;/run_when_user_setting&gt;&lt;sys_class_name&gt;sys_flow_record_trigger&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 17:53:14&lt;/sys_created_on&gt;&lt;sys_domain&gt;global&lt;/sys_domain&gt;&lt;sys_domain_path&gt;/&lt;/sys_domain_path&gt;&lt;sys_id&gt;2fb8bd579f3722107f4460e2b824ab15&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_overrides/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 17:53:14&lt;/sys_updated_on&gt;&lt;table&gt;x_snc_ec2_monito_0_ec2_instance&lt;/table&gt;&lt;trigger_definition/&gt;&lt;/sys_flow_record_trigger&gt;&lt;sys_trigger_runner_mapping action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;data&gt;{"run_flow_in":"background","run_when_user_list":[],"run_when_setting":"both","run_when_user_setting":"any","run_on_extended":"false"}&lt;/data&gt;&lt;identifier&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/identifier&gt;&lt;runner&gt;FDTriggerRunner&lt;/runner&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-12 02:06:50&lt;/sys_created_on&gt;&lt;sys_id&gt;445338ff9f3322107f4460e2b824ab2b&lt;/sys_id&gt;&lt;sys_mod_count&gt;2&lt;/sys_mod_count&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:50&lt;/sys_updated_on&gt;&lt;trigger display_value=""&gt;2fb8bd579f3722107f4460e2b824ab15&lt;/trigger&gt;&lt;/sys_trigger_runner_mapping&gt;&lt;sys_trigger_runner_mapping action="delete_multiple" query="identifier=1e38564b9fb362107f4460e2b824ab4f^sys_idNOT IN445338ff9f3322107f4460e2b824ab2b"/&gt;&lt;sys_hub_flow_stage action="delete_multiple" query="flow=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_flow_cat_variable_model action="delete_multiple" query="id=1e38564b9fb362107f4460e2b824ab4f^sys_idNOT IN1a38564b9fb362107f4460e2b824ab50"/&gt;&lt;sys_flow_cat_variable_model action="INSERT_OR_UPDATE"&gt;&lt;id&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/id&gt;&lt;name&gt;EC2 Instance Remediation and Incident Creation&lt;/name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:32:18&lt;/sys_created_on&gt;&lt;sys_id&gt;1a38564b9fb362107f4460e2b824ab50&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_scope/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:32:18&lt;/sys_updated_on&gt;&lt;/sys_flow_cat_variable_model&gt;&lt;sys_flow_cat_variable action="delete_multiple" query="flow_catalog_model=1a38564b9fb362107f4460e2b824ab50"/&gt;&lt;sys_hub_flow_input action="delete_multiple" query="model=1e38564b9fb362107f4460e2b824ab4f^sys_idNOT IN03fad6039ff362107f4460e2b824ab3a,03fad6039ff362107f4460e2b824ab3d,47fad6039ff362107f4460e2b824ab36"/&gt;&lt;sys_complex_object action="INSERT_OR_UPDATE"&gt;&lt;label/&gt;&lt;name&gt;FDCollection&lt;/name&gt;&lt;namespace&gt;FlowDesigner&lt;/namespace&gt;&lt;scope_name&gt;global&lt;/scope_name&gt;&lt;serialized_content&gt;{"FlowDesigner:FDCollection":{"$COCollectionField":[{"FDChangeDetails":{"previous_display_value":"String","previous_display_value.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Previous Display Value\",\"mandatory\":\"false\",\"order\":\"4\",\"max_length\":\"0\"}"},"previous_value":"String","previous_value.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Previous Value\",\"mandatory\":\"false\",\"order\":\"2\",\"max_length\":\"0\"}"},"current_display_value":"String","current_display_value.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Current Display Value\",\"mandatory\":\"false\",\"order\":\"5\",\"max_length\":\"0\"}"},"current_value":"String","current_value.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Current Value\",\"mandatory\":\"false\",\"order\":\"3\",\"max_length\":\"0\"}"},"field_name":"String","field_name.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Field Name\",\"mandatory\":\"false\",\"order\":\"1\",\"max_length\":\"0\"}"}}}],"$COCollectionField.$type_facets":{"SimpleMapFacet":"{\"pwd2droppable\":\"true\",\"default_value\":\"\",\"label\":\"Changed Fields\",\"mandatory\":\"false\",\"child_name\":\"FDChangeDetails\",\"uiTypeLabel\":\"Array.Object\",\"co_type_name\":\"FDCollection\",\"child_label\":\"FDChangeDetails\",\"child_type_label\":\"Object\",\"element_mapping_provider\":\"com.glide.flow_design.action.data.FlowDesignVariableMapper\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"array.object\",\"child_type\":\"object\",\"order\":\"100\",\"max_length\":\"4000\"}"},"$COCollectionField.$field_facets":{"SimpleMapFacet":"{\"up-shift-collection-level\":\"true\"}"}},"FlowDesigner:FDCollection.$type_facets":{"SimpleMapFacet":"{\"pwd2droppable\":\"true\",\"default_value\":\"\",\"label\":\"Changed Fields\",\"mandatory\":\"false\",\"child_name\":\"FDChangeDetails\",\"uiTypeLabel\":\"Array.Object\",\"co_type_name\":\"FDCollection\",\"child_label\":\"FDChangeDetails\",\"child_type_label\":\"Object\",\"element_mapping_provider\":\"com.glide.flow_design.action.data.FlowDesignVariableMapper\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"array.object\",\"child_type\":\"object\",\"order\":\"100\",\"max_length\":\"4000\"}"}}&lt;/serialized_content&gt;&lt;sys_class_name&gt;sys_complex_object&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2019-06-13 23:19:20&lt;/sys_created_on&gt;&lt;sys_domain&gt;global&lt;/sys_domain&gt;&lt;sys_domain_path/&gt;&lt;sys_id&gt;f4f014150f023300ecf0cc52ff767eed&lt;/sys_id&gt;&lt;sys_mod_count&gt;101&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_overrides/&gt;&lt;sys_package display_value="Flow Designer Designer Model" source="com.glide.hub.designer_backend.model"&gt;e1fd8f403d0522107f4488addddbe23d&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="Global"&gt;global&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2020-09-28 05:06:11&lt;/sys_updated_on&gt;&lt;type&gt;complex_object_collection&lt;/type&gt;&lt;/sys_complex_object&gt;&lt;sys_hub_flow_input action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;array&gt;false&lt;/array&gt;&lt;array_denormalized&gt;false&lt;/array_denormalized&gt;&lt;attributes&gt;child_label=FDChangeDetails,child_name=FDChangeDetails,child_type=object,child_type_label=Object,co_type_name=FDCollection,element_mapping_provider=com.glide.flow_design.action.data.FlowDesignVariableMapper,pwd2droppable=true,uiType=array.object,uiTypeLabel=Array.Object&lt;/attributes&gt;&lt;audit&gt;false&lt;/audit&gt;&lt;calculation&gt;&lt;![CDATA[(function calculatedFieldValue(current) {
+
+	// Add your code here
+	return '';  // return the calculated value
+
+})(current);]]&gt;&lt;/calculation&gt;&lt;choice/&gt;&lt;choice_field/&gt;&lt;choice_table/&gt;&lt;column_label/&gt;&lt;comments/&gt;&lt;create_roles/&gt;&lt;default_value/&gt;&lt;defaultsort/&gt;&lt;delete_roles/&gt;&lt;dependent/&gt;&lt;dependent_on_field/&gt;&lt;display&gt;false&lt;/display&gt;&lt;dynamic_creation&gt;false&lt;/dynamic_creation&gt;&lt;dynamic_creation_script/&gt;&lt;dynamic_default_value/&gt;&lt;dynamic_ref_qual/&gt;&lt;element&gt;changed_fields&lt;/element&gt;&lt;element_reference&gt;false&lt;/element_reference&gt;&lt;foreign_database/&gt;&lt;formula/&gt;&lt;function_definition/&gt;&lt;function_field&gt;false&lt;/function_field&gt;&lt;help/&gt;&lt;hint/&gt;&lt;internal_type display_value="String"&gt;string&lt;/internal_type&gt;&lt;label&gt;Changed Fields&lt;/label&gt;&lt;mandatory&gt;false&lt;/mandatory&gt;&lt;max_length&gt;4000&lt;/max_length&gt;&lt;model display_value="EC2 Instance Remediation and Incident Creation"&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/model&gt;&lt;model_id&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/model_id&gt;&lt;model_table&gt;sys_hub_flow&lt;/model_table&gt;&lt;name&gt;var__m_sys_hub_flow_input_1e38564b9fb362107f4460e2b824ab4f&lt;/name&gt;&lt;next_element/&gt;&lt;order&gt;100&lt;/order&gt;&lt;primary&gt;false&lt;/primary&gt;&lt;read_only&gt;false&lt;/read_only&gt;&lt;read_roles/&gt;&lt;reference/&gt;&lt;reference_cascade_rule/&gt;&lt;reference_floats&gt;false&lt;/reference_floats&gt;&lt;reference_key/&gt;&lt;reference_qual/&gt;&lt;reference_qual_condition/&gt;&lt;reference_type/&gt;&lt;sizeclass/&gt;&lt;spell_check&gt;false&lt;/spell_check&gt;&lt;staged&gt;false&lt;/staged&gt;&lt;sys_class_name&gt;sys_hub_flow_input&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:22&lt;/sys_created_on&gt;&lt;sys_id&gt;03fad6039ff362107f4460e2b824ab3a&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package/&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:22&lt;/sys_updated_on&gt;&lt;table_reference&gt;false&lt;/table_reference&gt;&lt;text_index&gt;false&lt;/text_index&gt;&lt;unique&gt;false&lt;/unique&gt;&lt;use_dependent_field&gt;false&lt;/use_dependent_field&gt;&lt;use_dynamic_default&gt;false&lt;/use_dynamic_default&gt;&lt;use_reference_qualifier&gt;simple&lt;/use_reference_qualifier&gt;&lt;virtual&gt;false&lt;/virtual&gt;&lt;virtual_type&gt;script&lt;/virtual_type&gt;&lt;widget/&gt;&lt;write_roles/&gt;&lt;xml_view&gt;false&lt;/xml_view&gt;&lt;/sys_hub_flow_input&gt;&lt;sys_hub_action_input_action_instance action="delete_multiple" query="action_input=03fad6039ff362107f4460e2b824ab3a"/&gt;&lt;sys_hub_flow_input action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;array&gt;false&lt;/array&gt;&lt;array_denormalized&gt;false&lt;/array_denormalized&gt;&lt;attributes&gt;element_mapping_provider=com.glide.flow_design.action.data.FlowDesignVariableMapper,test_input_hidden=true,uiType=table_name,uiTypeLabel=Table Name&lt;/attributes&gt;&lt;audit&gt;false&lt;/audit&gt;&lt;calculation&gt;&lt;![CDATA[(function calculatedFieldValue(current) {
+
+	// Add your code here
+	return '';  // return the calculated value
+
+})(current);]]&gt;&lt;/calculation&gt;&lt;choice/&gt;&lt;choice_field/&gt;&lt;choice_table/&gt;&lt;column_label/&gt;&lt;comments/&gt;&lt;create_roles/&gt;&lt;default_value/&gt;&lt;defaultsort/&gt;&lt;delete_roles/&gt;&lt;dependent/&gt;&lt;dependent_on_field/&gt;&lt;display&gt;false&lt;/display&gt;&lt;dynamic_creation&gt;false&lt;/dynamic_creation&gt;&lt;dynamic_creation_script/&gt;&lt;dynamic_default_value/&gt;&lt;dynamic_ref_qual/&gt;&lt;element&gt;table_name&lt;/element&gt;&lt;element_reference&gt;false&lt;/element_reference&gt;&lt;foreign_database/&gt;&lt;formula/&gt;&lt;function_definition/&gt;&lt;function_field&gt;false&lt;/function_field&gt;&lt;help/&gt;&lt;hint/&gt;&lt;internal_type display_value=""&gt;table_name&lt;/internal_type&gt;&lt;label&gt;Table Name&lt;/label&gt;&lt;mandatory&gt;false&lt;/mandatory&gt;&lt;max_length&gt;200&lt;/max_length&gt;&lt;model display_value="EC2 Instance Remediation and Incident Creation"&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/model&gt;&lt;model_id&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/model_id&gt;&lt;model_table&gt;sys_hub_flow&lt;/model_table&gt;&lt;name&gt;var__m_sys_hub_flow_input_1e38564b9fb362107f4460e2b824ab4f&lt;/name&gt;&lt;next_element/&gt;&lt;order&gt;101&lt;/order&gt;&lt;primary&gt;false&lt;/primary&gt;&lt;read_only&gt;false&lt;/read_only&gt;&lt;read_roles/&gt;&lt;reference/&gt;&lt;reference_cascade_rule/&gt;&lt;reference_floats&gt;false&lt;/reference_floats&gt;&lt;reference_key/&gt;&lt;reference_qual/&gt;&lt;reference_qual_condition/&gt;&lt;reference_type/&gt;&lt;sizeclass/&gt;&lt;spell_check&gt;false&lt;/spell_check&gt;&lt;staged&gt;false&lt;/staged&gt;&lt;sys_class_name&gt;sys_hub_flow_input&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:22&lt;/sys_created_on&gt;&lt;sys_id&gt;03fad6039ff362107f4460e2b824ab3d&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package/&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:22&lt;/sys_updated_on&gt;&lt;table_reference&gt;false&lt;/table_reference&gt;&lt;text_index&gt;false&lt;/text_index&gt;&lt;unique&gt;false&lt;/unique&gt;&lt;use_dependent_field&gt;false&lt;/use_dependent_field&gt;&lt;use_dynamic_default&gt;false&lt;/use_dynamic_default&gt;&lt;use_reference_qualifier&gt;simple&lt;/use_reference_qualifier&gt;&lt;virtual&gt;false&lt;/virtual&gt;&lt;virtual_type&gt;script&lt;/virtual_type&gt;&lt;widget/&gt;&lt;write_roles/&gt;&lt;xml_view&gt;false&lt;/xml_view&gt;&lt;/sys_hub_flow_input&gt;&lt;sys_hub_action_input_action_instance action="delete_multiple" query="action_input=03fad6039ff362107f4460e2b824ab3d"/&gt;&lt;sys_hub_flow_input action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;array&gt;false&lt;/array&gt;&lt;array_denormalized&gt;false&lt;/array_denormalized&gt;&lt;attributes&gt;element_mapping_provider=com.glide.flow_design.action.data.FlowDesignVariableMapper,uiType=document_id,uiTypeLabel=Document ID&lt;/attributes&gt;&lt;audit&gt;false&lt;/audit&gt;&lt;calculation&gt;&lt;![CDATA[(function calculatedFieldValue(current) {
+
+	// Add your code here
+	return '';  // return the calculated value
+
+})(current);]]&gt;&lt;/calculation&gt;&lt;choice/&gt;&lt;choice_field/&gt;&lt;choice_table/&gt;&lt;column_label/&gt;&lt;comments/&gt;&lt;create_roles/&gt;&lt;default_value/&gt;&lt;defaultsort/&gt;&lt;delete_roles/&gt;&lt;dependent&gt;table_name&lt;/dependent&gt;&lt;dependent_on_field&gt;table_name&lt;/dependent_on_field&gt;&lt;display&gt;false&lt;/display&gt;&lt;dynamic_creation&gt;false&lt;/dynamic_creation&gt;&lt;dynamic_creation_script/&gt;&lt;dynamic_default_value/&gt;&lt;dynamic_ref_qual/&gt;&lt;element&gt;current&lt;/element&gt;&lt;element_reference&gt;false&lt;/element_reference&gt;&lt;foreign_database/&gt;&lt;formula/&gt;&lt;function_definition/&gt;&lt;function_field&gt;false&lt;/function_field&gt;&lt;help/&gt;&lt;hint/&gt;&lt;internal_type display_value=""&gt;document_id&lt;/internal_type&gt;&lt;label&gt;Record&lt;/label&gt;&lt;mandatory&gt;true&lt;/mandatory&gt;&lt;max_length&gt;200&lt;/max_length&gt;&lt;model display_value="EC2 Instance Remediation and Incident Creation"&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/model&gt;&lt;model_id&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/model_id&gt;&lt;model_table&gt;sys_hub_flow&lt;/model_table&gt;&lt;name&gt;var__m_sys_hub_flow_input_1e38564b9fb362107f4460e2b824ab4f&lt;/name&gt;&lt;next_element/&gt;&lt;order&gt;100&lt;/order&gt;&lt;primary&gt;false&lt;/primary&gt;&lt;read_only&gt;false&lt;/read_only&gt;&lt;read_roles/&gt;&lt;reference/&gt;&lt;reference_cascade_rule/&gt;&lt;reference_floats&gt;false&lt;/reference_floats&gt;&lt;reference_key/&gt;&lt;reference_qual/&gt;&lt;reference_qual_condition/&gt;&lt;reference_type/&gt;&lt;sizeclass/&gt;&lt;spell_check&gt;false&lt;/spell_check&gt;&lt;staged&gt;false&lt;/staged&gt;&lt;sys_class_name&gt;sys_hub_flow_input&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:22&lt;/sys_created_on&gt;&lt;sys_id&gt;47fad6039ff362107f4460e2b824ab36&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package/&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:22&lt;/sys_updated_on&gt;&lt;table_reference&gt;false&lt;/table_reference&gt;&lt;text_index&gt;false&lt;/text_index&gt;&lt;unique&gt;false&lt;/unique&gt;&lt;use_dependent_field&gt;true&lt;/use_dependent_field&gt;&lt;use_dynamic_default&gt;false&lt;/use_dynamic_default&gt;&lt;use_reference_qualifier&gt;simple&lt;/use_reference_qualifier&gt;&lt;virtual&gt;false&lt;/virtual&gt;&lt;virtual_type&gt;script&lt;/virtual_type&gt;&lt;widget/&gt;&lt;write_roles/&gt;&lt;xml_view&gt;false&lt;/xml_view&gt;&lt;/sys_hub_flow_input&gt;&lt;sys_hub_action_input_action_instance action="delete_multiple" query="action_input=47fad6039ff362107f4460e2b824ab36"/&gt;&lt;sys_hub_flow_output action="delete_multiple" query="model=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_hub_alias_mapping action="delete_multiple" query="source_id=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_hub_trigger_instance_v2 action="delete_multiple" query="flow=1e38564b9fb362107f4460e2b824ab4f^sys_idNOT IN9b58d28b9fb362107f4460e2b824abbe"/&gt;&lt;sys_hub_trigger_instance_v2 action="INSERT_OR_UPDATE"&gt;&lt;comment/&gt;&lt;display_text/&gt;&lt;flow display_value="EC2 Instance Remediation and Incident Creation"&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/flow&gt;&lt;name&gt;Created or Updated&lt;/name&gt;&lt;published_version/&gt;&lt;remote_sys_id/&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:32:55&lt;/sys_created_on&gt;&lt;sys_id&gt;9b58d28b9fb362107f4460e2b824abbe&lt;/sys_id&gt;&lt;sys_mod_count&gt;18&lt;/sys_mod_count&gt;&lt;sys_scope/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 17:53:11&lt;/sys_updated_on&gt;&lt;trigger_definition display_value="Created or Updated"&gt;a45d9180c32222002841b63b12d3aea7&lt;/trigger_definition&gt;&lt;trigger_inputs&gt;H4sIAAAAAAAA/9Va227bOBD9FUFPu4B3oYttxelT1km2AdIacNzuQxAIFEXZxMqUK1JK3CL/vkPdLOvi+KJ03TzEEUlxzgzPnCHNPP5QfeQQX71UZ8jxidpTKRMkZMifrVcEmoVsthlayr4lYi4SQbhWL0UYkZ7qhcFyRpYrHwkY7CGfQ2MQuiRUL/WeGiM/Ig9rfufCTPB+Mk02p5p1w/OLzRm2CTbsZcCoCGwteaCMC8SwHOlSDjbWX7MXbsaGcrfpxQvquyFh6uXjU09doRDMCAnhR6WLShzY04k+utCwacCPphkXfd0Zmo5uuCYiSIMJqzGp4BYNodk4TV4EYS5xi3jUohYS5E6Yvy6NeOH0O8x5oclejwBiTNKYFY92FoS0GS8CislkJWjA0pYUXdoZ+NGSfU5Ry/ARD0W+yMMHLRGH+chKAmWiwOE9LILnaW7wlrLEp6zTDzDyiyckREidSBAuw+xRHwJupxHhQRQm6Kc348n02v7najb+eDO1pzcPs+ndeHZzrb4mftnfIjljijDDYqfuvBZrfkuJL5eNr7kN69dTOQ7pSlxhQeOcc6+9DY/HAXNpEpUal3Hexbe5nHu/i8ya1kpnXLKYUzrnrg0fIuLjj1ef/wb3J5Pb24MJa2mW6+pthMVOibBl5xvQiYY4lB3cRd2spZ27fU37n9ibadGx5F0GLvGvN9Op0DmfA50pW0VCxiiPix2sSCjjAe+pX6/us2X9kH3eTiefPhRLDe89Iya4DYKGXNcuRV2aAF/eyoI0JvVUeDsJwojBFHaxnvVUSBagWIl7ysHxR0jkPMrJlNDv3WdTTiOmBLDw8EvBUQhBFkouiN7dEs2ztfEeiE+wKJHI+8LLT58o55TNS6gLo0lUajYLc0BGJXcptc1PNP7UpQ7Ugx5XglkpYwcrgY77hmY6Q82SOqDDn56uWdoAea6pac5FSQnqYFpRigolOlSEw/SAJxT09yBcNbAZZK2cA3uRJ95mXu66JEYmO+NuoOkdQTMktIp8mgfpZ0HGtPl6m5O7XOt404DcWJZId185lAP20D3PD55Buo/QPAfhf+dhEDG3KkJyToUyZTNC+S2L3+8d6p8XhGQ3gO0R56R8m7DnxEVs3YHmGaZOrGF/qIHUmVLlBqORg5HhedbQIrpe0bwNjEZsZ6x1b3AsbiJpm+410iVuYtkBincCwJr6HQzwdN3L6Nioemnfr6FvzwvCbIAa2r5UsJrMzX3qkryv2xyvmY43WX1qnmNn5A4GloUtOOFAnnt94iC9bwzQyBqaxKvkeQ3KLpiiITLveO6RR1VpvkUDvqRd53WCf0+yciKELD2HV2QGO9XkHZQaKVVFuRhKIiVBqHwO2B93m3HKA4Filxx5uyrN+6CQC6u8LwwnEIva3gBM/wXtW6blnrIlKmd3aKqQJN729VRhQYaBRrrZIizWsElYNmDaYZ7pVmLPvIhbM6xpT7EvzePGbGndBBxB3Ao5yruDHduXroKidx4U4/2CYp68ZcozsPWkeAzYX6hwJXuIU6qXtEnswCtL9nWgQIcCRhTqKdl3jXDwd9aKWBAIqQ97YzCoSOunanW5dtShFAz+uUDS3XathkGzkm2bzq88VajQ7RmXuCYeuW0lqm+17n3b61Sl+0yL1cG5EDel1s6Kddi81Tkba1aJqNs82LMadep1c0k6zevGovSW16eXm10n9AYU519IJOhZugxHlI8gvd0uqTXu8rIlYvRbRGy8QGyeXqTkhm4hzgThhZIOUdIhXRYA/xmtuVqtREBamRfZ187QABnCUv3qyjKJSbiu+SoblWjlyuLwk4uPsaP45PeQXITw5nxdyrzcjwO/S3VGkF0DDZu6btZukgflm+Rt6rYDaiksxrGFZUGTK9iS+Wx5BF2SRMaKe1RliQReEN5TYA2TO4tE5WjIRTL6T7XDQxUu3+1kmdlUd1pzJ25Lu1Yd35EOcTWRmoS7gdpV+pSle+fxaYf7eifuG124bx7nfv/kypVFpLl0ZdHrtlwd8R80anO9evoPM0/uKwUmAAA=&lt;/trigger_inputs&gt;&lt;trigger_outputs/&gt;&lt;trigger_type&gt;record_create_or_update&lt;/trigger_type&gt;&lt;/sys_hub_trigger_instance_v2&gt;&lt;sys_hub_action_instance_v2 action="delete_multiple" query="flow=1e38564b9fb362107f4460e2b824ab4f^sys_idNOT IN5c495a0f9fb362107f4460e2b824ab48,62c81acb9fb362107f4460e2b824ab0d,8178168b9fb362107f4460e2b824abe0"/&gt;&lt;sys_hub_action_instance_v2 action="INSERT_OR_UPDATE"&gt;&lt;action_type display_value="Create or Update Record"&gt;ab575ae253b3230034c6ddeeff7b12f1&lt;/action_type&gt;&lt;action_type_parent display_value="Create or Update Record"&gt;e057d2e253b3230034c6ddeeff7b1261&lt;/action_type_parent&gt;&lt;attributes/&gt;&lt;comment/&gt;&lt;compiled_snapshot&gt;ab575ae253b3230034c6ddeeff7b12f1&lt;/compiled_snapshot&gt;&lt;display_text/&gt;&lt;flow display_value="EC2 Instance Remediation and Incident Creation"&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/flow&gt;&lt;generation_source/&gt;&lt;order&gt;3&lt;/order&gt;&lt;parent_ui_id/&gt;&lt;sys_class_name&gt;sys_hub_action_instance_v2&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:36:48&lt;/sys_created_on&gt;&lt;sys_id&gt;5c495a0f9fb362107f4460e2b824ab48&lt;/sys_id&gt;&lt;sys_mod_count&gt;14&lt;/sys_mod_count&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:35&lt;/sys_updated_on&gt;&lt;ui_id&gt;654743c2-7d54-4627-bd05-d425d9d112be&lt;/ui_id&gt;&lt;values&gt;H4sIAAAAAAAA/+VUTW/bMAz9K4LOhpGPphl8G9oFKLC1wNL10rWGLNGJUFnyZDlpFuS/j7LkNMi6rhiK7bCb9UjxPT7RvN1SKWhGR9PJdMJgNBkX49F4MBif8FMhAMpyWgxH5QlNqGYVYKZjhYK8OyR0xVTrQam5FKAdQkI2tWKbmxi5eIrwpVTCgqbZ7V1Ca2axhgNLs+1RyG1qyBUrQGGBa89HLgPfa7U+e/m5BjzVMWas8KoGCYVHB1oAkpZMNZDQimnBnLEbmjnbImCBiSutNvuMpcReM0p97mMjv2P1dwOfVwL2xyHE9sc82hVgvjSSw1XtpNEB6YTFoFFtpS9DE95oKFmrXG80Im2D9aD2kr2IqKicL836c084k7rrLgaV4UztT8w5K4vWQeMfpZXXz7gT0I/RYO8CgqCgQs68YnUt9SKvrVnJjgdlV+lC4SEtlVmjvkYudMq47zFFM1k6Q/y8g2+YlZ7rE5bBy7vOqPxb6yWGlmNzefAHExpuZe3eY7kVxD52ST/UxYuDwp5mopSgRHMw0M3SWOfFduVR6tcW74sPZyNyoRvH0MmMbLdn+P4OBDGWfKmF/8yHKW8tWu1SGRM753Y7IhsizFqn97wSRc5lKPlykd3ufm3sQ64NPkq40P9RhMd7rHWmYk7iS6oNKTbEq7T4IEIyL51441MyByBzxfgDKZHpML5opfBC059/3//Whz9cVlChew5I8C959Rz2BWb9IB4PZr+oIkG+igRxWQ3falmdTgaDf7Svgsg3WFfHHv3FlYVkdQP4y4Tsnu53m+xgw/5ip939AB6T41KqBwAA&lt;/values&gt;&lt;/sys_hub_action_instance_v2&gt;&lt;sys_hub_action_instance_v2 action="INSERT_OR_UPDATE"&gt;&lt;action_type display_value="Post a Message"&gt;41ca0f433be0030057a4a2e334efc474&lt;/action_type&gt;&lt;action_type_parent display_value="Post a Message"&gt;d3b4e24b3ba0030057a4a2e334efc4e4&lt;/action_type_parent&gt;&lt;attributes/&gt;&lt;comment/&gt;&lt;compiled_snapshot&gt;41ca0f433be0030057a4a2e334efc474&lt;/compiled_snapshot&gt;&lt;display_text/&gt;&lt;flow display_value="EC2 Instance Remediation and Incident Creation"&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/flow&gt;&lt;generation_source/&gt;&lt;order&gt;2&lt;/order&gt;&lt;parent_ui_id/&gt;&lt;sys_class_name&gt;sys_hub_action_instance_v2&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:34:46&lt;/sys_created_on&gt;&lt;sys_id&gt;62c81acb9fb362107f4460e2b824ab0d&lt;/sys_id&gt;&lt;sys_mod_count&gt;19&lt;/sys_mod_count&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:35&lt;/sys_updated_on&gt;&lt;ui_id&gt;8f50356c-3b59-4071-adeb-d97e137d3697&lt;/ui_id&gt;&lt;values&gt;H4sIAAAAAAAA/+1WUW/aMBD+K1GeIQ1JaICXaWKtVmldpU7tHtoqutgX8DBOZju0HeO/7wKElhUQmqaKB97sO9/dd999dnI3dQV3ey7jDPwsCsMUfT/0/XYMEQQYhhFmLIpP3YarYIx0EobJI6bDPB8lpZZkn4AsKwctuTCFhOfbFwsbCsk1Krd399BwC9CUxKJ2e9O/XPa5wERCipICv1kt1IDC98VWB35fIHNurr/sQFzVIrupq+SaV5D8hotPFhVHqpqBNNhwx6A42Fw/rywagV8p+WIYCmUXzY7hyYhflLrj+351MkPqjy2pWG2TJU01Q7lgeFVYkauFxUIqa/pyWY7V10UfFcGYQSntK4JLQ/mwqFBXMJaYsm/D/PG6Lngu1LzBpVPmDORqB5ZoSEuLphoKShxTomQMRUHkJIXOJ2IeTFjG3kDSxstk/khFjRgoD1gF3COSwDsn+6e5+Ra0qLq4pDQUPJt3n/wsq7qLPpaIk0XTdMAwLQr7kdJNcAlu1liq09+pgE64NusxGgMDfKXMs37gXChjgbhwMhCy1Ohw0iGzyHvOdNqnodLSybVzU/BqmbQ8Vmpiz3piGZlUJWYzOt5CH9o+y5rt027YjE7babMT0oqFYZy2uzF5A89IYKMazGx2r/pSsJFzX1IHbGhtYXonJ6NSQ5PEa5o/StmM4qDTJOnEHpk8g3pCymiq/NEj7k8UTBKbezz/UGoxT8NHaTIit0Q+wMphnk0i+MLXioN27IfYzcI4CFp+nEXRqY9B2gkiSGP++/PZ9dn8KHFCja8SOaCtYBK9txf6SOS/Evk/3sE9bkEdeLm6A5vuxZb3r3V8/w7r/auNFbBXA6Tdpsdytnouo9ZOoWRrsiAC9Xz3Dl/yPYDVgTcvsDZi3aLh4Kjhw9LwSpSd9q7Zd2Ft0GwISuG7/F3ugasO7K9QbUK6RZHhUZEHqkje3TV5aK/NWTDK+Q5y3ANUHXixgPQG4xYhRkchHpgQH/4A+en7JX4PAAA=&lt;/values&gt;&lt;/sys_hub_action_instance_v2&gt;&lt;sys_hub_action_instance_v2 action="INSERT_OR_UPDATE"&gt;&lt;action_type display_value="AI Search Custom"&gt;2e324300819fea147f445b4606b6379e&lt;/action_type&gt;&lt;action_type_parent display_value="AI Search Custom"&gt;dcfee7fd81032ad07f445b4606b637b8&lt;/action_type_parent&gt;&lt;attributes/&gt;&lt;comment/&gt;&lt;compiled_snapshot&gt;2e324300819fea147f445b4606b6379e&lt;/compiled_snapshot&gt;&lt;display_text/&gt;&lt;flow display_value="EC2 Instance Remediation and Incident Creation"&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/flow&gt;&lt;generation_source/&gt;&lt;order&gt;1&lt;/order&gt;&lt;parent_ui_id/&gt;&lt;sys_class_name&gt;sys_hub_action_instance_v2&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:33:18&lt;/sys_created_on&gt;&lt;sys_id&gt;8178168b9fb362107f4460e2b824abe0&lt;/sys_id&gt;&lt;sys_mod_count&gt;14&lt;/sys_mod_count&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:35&lt;/sys_updated_on&gt;&lt;ui_id&gt;1e0a50cf-5693-465b-8393-c337b5970a52&lt;/ui_id&gt;&lt;values&gt;H4sIAAAAAAAA/+1VTU/bQBD9K5ZPrRSndrxx4txQA1IlClWhXABZ4/U4WWmzNut1IEX8987aDoHwUUoppx73eWdn3pt5ntNrV2TuxI0gHLDQ98dBnCMEbJQzNkxZ5EdpFI4A3Z6rYIF0s0LQfJ4Y1AsClyBri+5+HjgV6iVqR6jKgOLoaFxgJsCIQtHNTFSlhNXJiwP4XMhMo3Inp+c9twRN+SmrO7ne+mRWJSYSUpT07pHRQs0o/KW0bgMbXs5xy+tRsjaRBdcpCp3ZeoKei1cGVYaUMgdZYc9dgMrAFHrlToyuCdAI2aGSq9sbc6EMPTZdUSrBnTaTc1GjXjkfsD/r95yzRiXhBYOQDaO78py5H12b5KoSP6mkse/7NkWOJAq3Nbp3jkknfQvzeSE4HpaNyg1iIJVdDC9kvVAHLXnbNMyhlmbdNELqit7D0rK19Xdk8qN5cfl9nXBPqEaY7qMsOMjbExiSL60NVraTtTjeErVF9rfbiZLYK5MsoCwJSUpdLEWThYpe9GeSDv1cFpdUXSVmqg/cMuxTF6C/R/i0gU9AC0v3Kz1DwTbdDyVI9S92XIYQxwDjgQdDZB4bBeiNg3zkZRBCMMZo5Oehe9NIm1zUllQrUidH0ipKFyquRWl2qIQldsxvep3VBoPnZjINN9Mni1misaIGVHesFjw0kx2xVzvmmII/7dkS1655QYXr4F1l1XSmaEBIzJz9YjZrG/Yoh85BaVFIBLWx0OB5C3XIAw/dGoC9y/h3Mnfo9NEe/Ct/bCS7b5B73XsXk6QpgyCNBx7nIfeYz3MvRn/sDTPuo5+FozjP/tokET47gtGDXzSVmjTIxihHtF6o1863QhuQNKNN25zuR79TllLwJ7bTn4S+yZ76Pd2tPUU1OAct3yeFeGJfha/aV/+XzRv7KA4hRIjR43maeyweMQ+QkZmYnwZhzIJh/Hofnf8CAdsgU9kJAAA=&lt;/values&gt;&lt;/sys_hub_action_instance_v2&gt;&lt;sys_hub_sub_flow_instance_v2 action="delete_multiple" query="flow=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_hub_flow_logic_instance_v2 action="delete_multiple" query="flow=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_hub_pill_compound action="delete_multiple" query="attached_to=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_hub_flow_variable action="delete_multiple" query="model=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_documentation action="INSERT_OR_UPDATE"&gt;&lt;element&gt;table_name&lt;/element&gt;&lt;help/&gt;&lt;hint/&gt;&lt;label&gt;Table Name&lt;/label&gt;&lt;language&gt;en&lt;/language&gt;&lt;name&gt;var__m_sys_hub_flow_input_1e38564b9fb362107f4460e2b824ab4f&lt;/name&gt;&lt;plural/&gt;&lt;sys_class_name&gt;sys_documentation&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:22&lt;/sys_created_on&gt;&lt;sys_id&gt;03fad6039ff362107f4460e2b824ab3f&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:22&lt;/sys_updated_on&gt;&lt;url/&gt;&lt;url_target/&gt;&lt;/sys_documentation&gt;&lt;sys_documentation action="INSERT_OR_UPDATE"&gt;&lt;element&gt;current&lt;/element&gt;&lt;help/&gt;&lt;hint/&gt;&lt;label&gt;Record&lt;/label&gt;&lt;language&gt;en&lt;/language&gt;&lt;name&gt;var__m_sys_hub_flow_input_1e38564b9fb362107f4460e2b824ab4f&lt;/name&gt;&lt;plural/&gt;&lt;sys_class_name&gt;sys_documentation&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:22&lt;/sys_created_on&gt;&lt;sys_id&gt;47fad6039ff362107f4460e2b824ab39&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:22&lt;/sys_updated_on&gt;&lt;url/&gt;&lt;url_target/&gt;&lt;/sys_documentation&gt;&lt;sys_documentation action="INSERT_OR_UPDATE"&gt;&lt;element&gt;changed_fields&lt;/element&gt;&lt;help/&gt;&lt;hint/&gt;&lt;label&gt;Changed Fields&lt;/label&gt;&lt;language&gt;en&lt;/language&gt;&lt;name&gt;var__m_sys_hub_flow_input_1e38564b9fb362107f4460e2b824ab4f&lt;/name&gt;&lt;plural/&gt;&lt;sys_class_name&gt;sys_documentation&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:22&lt;/sys_created_on&gt;&lt;sys_id&gt;47fad6039ff362107f4460e2b824ab3c&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:22&lt;/sys_updated_on&gt;&lt;url/&gt;&lt;url_target/&gt;&lt;/sys_documentation&gt;&lt;sys_choice action="delete_multiple" query="name=var__m_sys_hub_flow_input_1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_choice action="delete_multiple" query="name=var__m_sys_hub_flow_output_1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;sys_hub_flow_snapshot action="INSERT_OR_UPDATE"&gt;&lt;access&gt;public&lt;/access&gt;&lt;acls/&gt;&lt;active&gt;true&lt;/active&gt;&lt;annotation/&gt;&lt;attributes&gt;browserActivatedIn=chrome,integrationActivatedIn=standalone,labelCacheCleanUpExecuted=true,viewActivatedIn=naturalLanguage&lt;/attributes&gt;&lt;authored_on_release_version&gt;27000&lt;/authored_on_release_version&gt;&lt;callable_by_client_api&gt;false&lt;/callable_by_client_api&gt;&lt;category/&gt;&lt;copied_from/&gt;&lt;copied_from_name/&gt;&lt;description&gt;Monitors EC2 status for failures, creates an incident and sends Slack message with remediation guidance.&lt;/description&gt;&lt;flow_priority&gt;MEDIUM&lt;/flow_priority&gt;&lt;internal_name&gt;ec2_instance_remediation_and_incident_creation&lt;/internal_name&gt;&lt;label_cache&gt;[{"name":"Created or Updated_1.current","label":"Trigger - Record Created or Updated➛EC2 Instance Record","reference":"x_snc_ec2_monito_0_ec2_instance","reference_display":"EC2 Instance","type":"reference","base_type":"reference","usedInstances":{"654743c2-7d54-4627-bd05-d425d9d112be":["cmdb_ci"]},"attributes":{}},{"name":"1e0a50cf-5693-465b-8393-c337b5970a52.slack_message","label":"1 - AI Search Custom➛Articles","reference_display":"Articles","type":"string","base_type":"string","usedInstances":{"8f50356c-3b59-4071-adeb-d97e137d3697":["ah_message"]},"attributes":{"uiType":"string","uiTypeLabel":"String","element_mapping_provider":"com.glide.flow_design.action.data.FlowDesignVariableMapper","pwd2droppable":"true","uiUniqueId":"2dc0c791-58bf-4282-bc2a-e4395c4094cf"}},{"name":"Created or Updated_1.current.instance_name","label":"Trigger - Record Created or Updated➛EC2 Instance Record➛Instance Name","reference":"","reference_display":"Instance Name","type":"string","base_type":"string","parent_table_name":"x_snc_ec2_monito_0_ec2_instance","column_name":"instance_name","usedInstances":{"8f50356c-3b59-4071-adeb-d97e137d3697":["ah_message"],"654743c2-7d54-4627-bd05-d425d9d112be":["short_description"]}}]&lt;/label_cache&gt;&lt;master&gt;true&lt;/master&gt;&lt;name&gt;EC2 Instance Remediation and Incident Creation&lt;/name&gt;&lt;natlang/&gt;&lt;outputs/&gt;&lt;parent_flow display_value="EC2 Instance Remediation and Incident Creation"&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/parent_flow&gt;&lt;remote_trigger_id/&gt;&lt;run_as&gt;user&lt;/run_as&gt;&lt;run_with_roles/&gt;&lt;sc_callable&gt;false&lt;/sc_callable&gt;&lt;status&gt;published&lt;/status&gt;&lt;sys_class_name&gt;sys_hub_flow_snapshot&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:23&lt;/sys_created_on&gt;&lt;sys_domain&gt;global&lt;/sys_domain&gt;&lt;sys_domain_path&gt;/&lt;/sys_domain_path&gt;&lt;sys_id&gt;effad6039ff362107f4460e2b824aba9&lt;/sys_id&gt;&lt;sys_mod_count&gt;11&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_overrides/&gt;&lt;sys_package/&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:49&lt;/sys_updated_on&gt;&lt;type&gt;flow&lt;/type&gt;&lt;version&gt;2&lt;/version&gt;&lt;/sys_hub_flow_snapshot&gt;&lt;sys_translated_text action="delete_multiple" query="documentkey=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_variable_value action="delete_multiple" query="document_key=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_hub_flow_stage action="delete_multiple" query="flow=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_flow_cat_variable_model action="delete_multiple" query="id=effad6039ff362107f4460e2b824aba9^sys_idNOT INebfad6039ff362107f4460e2b824abaa"/&gt;&lt;sys_flow_cat_variable_model action="INSERT_OR_UPDATE"&gt;&lt;id&gt;effad6039ff362107f4460e2b824aba9&lt;/id&gt;&lt;name&gt;EC2 Instance Remediation and Incident Creation&lt;/name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:23&lt;/sys_created_on&gt;&lt;sys_id&gt;ebfad6039ff362107f4460e2b824abaa&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_scope/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:23&lt;/sys_updated_on&gt;&lt;/sys_flow_cat_variable_model&gt;&lt;sys_flow_cat_variable action="delete_multiple" query="flow_catalog_model=ebfad6039ff362107f4460e2b824abaa"/&gt;&lt;sys_hub_flow_input action="delete_multiple" query="model=effad6039ff362107f4460e2b824aba9^sys_idNOT IN67fad6039ff362107f4460e2b824abbf,abfad6039ff362107f4460e2b824abab,ebfad6039ff362107f4460e2b824abb8"/&gt;&lt;sys_hub_flow_input action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;array&gt;false&lt;/array&gt;&lt;array_denormalized&gt;false&lt;/array_denormalized&gt;&lt;attributes&gt;element_mapping_provider=com.glide.flow_design.action.data.FlowDesignVariableMapper,test_input_hidden=true,uiType=table_name&lt;/attributes&gt;&lt;audit&gt;false&lt;/audit&gt;&lt;calculation&gt;&lt;![CDATA[(function calculatedFieldValue(current) {
+
+	// Add your code here
+	return '';  // return the calculated value
+
+})(current);]]&gt;&lt;/calculation&gt;&lt;choice/&gt;&lt;choice_field/&gt;&lt;choice_table/&gt;&lt;column_label/&gt;&lt;comments/&gt;&lt;create_roles/&gt;&lt;default_value/&gt;&lt;defaultsort/&gt;&lt;delete_roles/&gt;&lt;dependent/&gt;&lt;dependent_on_field/&gt;&lt;display&gt;false&lt;/display&gt;&lt;dynamic_creation&gt;false&lt;/dynamic_creation&gt;&lt;dynamic_creation_script/&gt;&lt;dynamic_default_value/&gt;&lt;dynamic_ref_qual/&gt;&lt;element&gt;table_name&lt;/element&gt;&lt;element_reference&gt;false&lt;/element_reference&gt;&lt;foreign_database/&gt;&lt;formula/&gt;&lt;function_definition/&gt;&lt;function_field&gt;false&lt;/function_field&gt;&lt;help/&gt;&lt;hint/&gt;&lt;internal_type display_value=""&gt;table_name&lt;/internal_type&gt;&lt;label&gt;Table Name&lt;/label&gt;&lt;mandatory&gt;false&lt;/mandatory&gt;&lt;max_length&gt;200&lt;/max_length&gt;&lt;model display_value="EC2 Instance Remediation and Incident Creation"&gt;effad6039ff362107f4460e2b824aba9&lt;/model&gt;&lt;model_id&gt;effad6039ff362107f4460e2b824aba9&lt;/model_id&gt;&lt;model_table&gt;sys_hub_flow_snapshot&lt;/model_table&gt;&lt;name&gt;var__m_sys_hub_flow_input_effad6039ff362107f4460e2b824aba9&lt;/name&gt;&lt;next_element/&gt;&lt;order&gt;101&lt;/order&gt;&lt;primary&gt;false&lt;/primary&gt;&lt;read_only&gt;false&lt;/read_only&gt;&lt;read_roles/&gt;&lt;reference/&gt;&lt;reference_cascade_rule/&gt;&lt;reference_floats&gt;false&lt;/reference_floats&gt;&lt;reference_key/&gt;&lt;reference_qual/&gt;&lt;reference_qual_condition/&gt;&lt;reference_type/&gt;&lt;sizeclass/&gt;&lt;spell_check&gt;false&lt;/spell_check&gt;&lt;staged&gt;false&lt;/staged&gt;&lt;sys_class_name&gt;sys_hub_flow_input&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:23&lt;/sys_created_on&gt;&lt;sys_id&gt;67fad6039ff362107f4460e2b824abbf&lt;/sys_id&gt;&lt;sys_mod_count&gt;21&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package/&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:49&lt;/sys_updated_on&gt;&lt;table_reference&gt;false&lt;/table_reference&gt;&lt;text_index&gt;false&lt;/text_index&gt;&lt;unique&gt;false&lt;/unique&gt;&lt;use_dependent_field&gt;false&lt;/use_dependent_field&gt;&lt;use_dynamic_default&gt;false&lt;/use_dynamic_default&gt;&lt;use_reference_qualifier&gt;simple&lt;/use_reference_qualifier&gt;&lt;virtual&gt;false&lt;/virtual&gt;&lt;virtual_type&gt;script&lt;/virtual_type&gt;&lt;widget/&gt;&lt;write_roles/&gt;&lt;xml_view&gt;false&lt;/xml_view&gt;&lt;/sys_hub_flow_input&gt;&lt;sys_hub_action_input_action_instance action="delete_multiple" query="action_input=67fad6039ff362107f4460e2b824abbf"/&gt;&lt;sys_hub_flow_input action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;array&gt;false&lt;/array&gt;&lt;array_denormalized&gt;false&lt;/array_denormalized&gt;&lt;attributes&gt;element_mapping_provider=com.glide.flow_design.action.data.FlowDesignVariableMapper,uiType=document_id&lt;/attributes&gt;&lt;audit&gt;false&lt;/audit&gt;&lt;calculation&gt;&lt;![CDATA[(function calculatedFieldValue(current) {
+
+	// Add your code here
+	return '';  // return the calculated value
+
+})(current);]]&gt;&lt;/calculation&gt;&lt;choice/&gt;&lt;choice_field/&gt;&lt;choice_table/&gt;&lt;column_label/&gt;&lt;comments/&gt;&lt;create_roles/&gt;&lt;default_value/&gt;&lt;defaultsort/&gt;&lt;delete_roles/&gt;&lt;dependent&gt;table_name&lt;/dependent&gt;&lt;dependent_on_field&gt;table_name&lt;/dependent_on_field&gt;&lt;display&gt;false&lt;/display&gt;&lt;dynamic_creation&gt;false&lt;/dynamic_creation&gt;&lt;dynamic_creation_script/&gt;&lt;dynamic_default_value/&gt;&lt;dynamic_ref_qual/&gt;&lt;element&gt;current&lt;/element&gt;&lt;element_reference&gt;false&lt;/element_reference&gt;&lt;foreign_database/&gt;&lt;formula/&gt;&lt;function_definition/&gt;&lt;function_field&gt;false&lt;/function_field&gt;&lt;help/&gt;&lt;hint/&gt;&lt;internal_type display_value=""&gt;document_id&lt;/internal_type&gt;&lt;label&gt;Record&lt;/label&gt;&lt;mandatory&gt;true&lt;/mandatory&gt;&lt;max_length&gt;200&lt;/max_length&gt;&lt;model display_value="EC2 Instance Remediation and Incident Creation"&gt;effad6039ff362107f4460e2b824aba9&lt;/model&gt;&lt;model_id&gt;effad6039ff362107f4460e2b824aba9&lt;/model_id&gt;&lt;model_table&gt;sys_hub_flow_snapshot&lt;/model_table&gt;&lt;name&gt;var__m_sys_hub_flow_input_effad6039ff362107f4460e2b824aba9&lt;/name&gt;&lt;next_element/&gt;&lt;order&gt;100&lt;/order&gt;&lt;primary&gt;false&lt;/primary&gt;&lt;read_only&gt;false&lt;/read_only&gt;&lt;read_roles/&gt;&lt;reference/&gt;&lt;reference_cascade_rule/&gt;&lt;reference_floats&gt;false&lt;/reference_floats&gt;&lt;reference_key/&gt;&lt;reference_qual/&gt;&lt;reference_qual_condition/&gt;&lt;reference_type/&gt;&lt;sizeclass/&gt;&lt;spell_check&gt;false&lt;/spell_check&gt;&lt;staged&gt;false&lt;/staged&gt;&lt;sys_class_name&gt;sys_hub_flow_input&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:23&lt;/sys_created_on&gt;&lt;sys_id&gt;abfad6039ff362107f4460e2b824abab&lt;/sys_id&gt;&lt;sys_mod_count&gt;21&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package/&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:49&lt;/sys_updated_on&gt;&lt;table_reference&gt;false&lt;/table_reference&gt;&lt;text_index&gt;false&lt;/text_index&gt;&lt;unique&gt;false&lt;/unique&gt;&lt;use_dependent_field&gt;true&lt;/use_dependent_field&gt;&lt;use_dynamic_default&gt;false&lt;/use_dynamic_default&gt;&lt;use_reference_qualifier&gt;simple&lt;/use_reference_qualifier&gt;&lt;virtual&gt;false&lt;/virtual&gt;&lt;virtual_type&gt;script&lt;/virtual_type&gt;&lt;widget/&gt;&lt;write_roles/&gt;&lt;xml_view&gt;false&lt;/xml_view&gt;&lt;/sys_hub_flow_input&gt;&lt;sys_hub_action_input_action_instance action="delete_multiple" query="action_input=abfad6039ff362107f4460e2b824abab"/&gt;&lt;sys_complex_object action="INSERT_OR_UPDATE"&gt;&lt;label/&gt;&lt;name&gt;FDCollection&lt;/name&gt;&lt;namespace&gt;FlowDesigner&lt;/namespace&gt;&lt;scope_name&gt;global&lt;/scope_name&gt;&lt;serialized_content&gt;{"FlowDesigner:FDCollection":{"$COCollectionField":[{"FDChangeDetails":{"previous_display_value":"String","previous_display_value.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Previous Display Value\",\"mandatory\":\"false\",\"order\":\"4\",\"max_length\":\"0\"}"},"previous_value":"String","previous_value.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Previous Value\",\"mandatory\":\"false\",\"order\":\"2\",\"max_length\":\"0\"}"},"current_display_value":"String","current_display_value.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Current Display Value\",\"mandatory\":\"false\",\"order\":\"5\",\"max_length\":\"0\"}"},"current_value":"String","current_value.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Current Value\",\"mandatory\":\"false\",\"order\":\"3\",\"max_length\":\"0\"}"},"field_name":"String","field_name.$field_facets":{"SimpleMapFacet":"{\"uiTypeLabel\":\"String\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"string\",\"default_value\":\"\",\"label\":\"Field Name\",\"mandatory\":\"false\",\"order\":\"1\",\"max_length\":\"0\"}"}}}],"$COCollectionField.$type_facets":{"SimpleMapFacet":"{\"pwd2droppable\":\"true\",\"default_value\":\"\",\"label\":\"Changed Fields\",\"mandatory\":\"false\",\"child_name\":\"FDChangeDetails\",\"uiTypeLabel\":\"Array.Object\",\"co_type_name\":\"FDCollection\",\"child_label\":\"FDChangeDetails\",\"child_type_label\":\"Object\",\"element_mapping_provider\":\"com.glide.flow_design.action.data.FlowDesignVariableMapper\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"array.object\",\"child_type\":\"object\",\"order\":\"100\",\"max_length\":\"4000\"}"},"$COCollectionField.$field_facets":{"SimpleMapFacet":"{\"up-shift-collection-level\":\"true\"}"}},"FlowDesigner:FDCollection.$type_facets":{"SimpleMapFacet":"{\"pwd2droppable\":\"true\",\"default_value\":\"\",\"label\":\"Changed Fields\",\"mandatory\":\"false\",\"child_name\":\"FDChangeDetails\",\"uiTypeLabel\":\"Array.Object\",\"co_type_name\":\"FDCollection\",\"child_label\":\"FDChangeDetails\",\"child_type_label\":\"Object\",\"element_mapping_provider\":\"com.glide.flow_design.action.data.FlowDesignVariableMapper\",\"read_only\":\"false\",\"hint\":\"\",\"uiType\":\"array.object\",\"child_type\":\"object\",\"order\":\"100\",\"max_length\":\"4000\"}"}}&lt;/serialized_content&gt;&lt;sys_class_name&gt;sys_complex_object&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2019-06-13 23:19:20&lt;/sys_created_on&gt;&lt;sys_domain&gt;global&lt;/sys_domain&gt;&lt;sys_domain_path/&gt;&lt;sys_id&gt;f4f014150f023300ecf0cc52ff767eed&lt;/sys_id&gt;&lt;sys_mod_count&gt;101&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_overrides/&gt;&lt;sys_package display_value="Flow Designer Designer Model" source="com.glide.hub.designer_backend.model"&gt;e1fd8f403d0522107f4488addddbe23d&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="Global"&gt;global&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2020-09-28 05:06:11&lt;/sys_updated_on&gt;&lt;type&gt;complex_object_collection&lt;/type&gt;&lt;/sys_complex_object&gt;&lt;sys_hub_flow_input action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;array&gt;false&lt;/array&gt;&lt;array_denormalized&gt;false&lt;/array_denormalized&gt;&lt;attributes&gt;child_label=FDChangeDetails,child_name=FDChangeDetails,child_type=object,child_type_label=Object,co_type_name=FDCollection,element_mapping_provider=com.glide.flow_design.action.data.FlowDesignVariableMapper,pwd2droppable=true,uiType=array.object,uiTypeLabel=Array.Object&lt;/attributes&gt;&lt;audit&gt;false&lt;/audit&gt;&lt;calculation&gt;&lt;![CDATA[(function calculatedFieldValue(current) {
+
+	// Add your code here
+	return '';  // return the calculated value
+
+})(current);]]&gt;&lt;/calculation&gt;&lt;choice/&gt;&lt;choice_field/&gt;&lt;choice_table/&gt;&lt;column_label/&gt;&lt;comments/&gt;&lt;create_roles/&gt;&lt;default_value/&gt;&lt;defaultsort/&gt;&lt;delete_roles/&gt;&lt;dependent/&gt;&lt;dependent_on_field/&gt;&lt;display&gt;false&lt;/display&gt;&lt;dynamic_creation&gt;false&lt;/dynamic_creation&gt;&lt;dynamic_creation_script/&gt;&lt;dynamic_default_value/&gt;&lt;dynamic_ref_qual/&gt;&lt;element&gt;changed_fields&lt;/element&gt;&lt;element_reference&gt;false&lt;/element_reference&gt;&lt;foreign_database/&gt;&lt;formula/&gt;&lt;function_definition/&gt;&lt;function_field&gt;false&lt;/function_field&gt;&lt;help/&gt;&lt;hint/&gt;&lt;internal_type display_value="String"&gt;string&lt;/internal_type&gt;&lt;label&gt;Changed Fields&lt;/label&gt;&lt;mandatory&gt;false&lt;/mandatory&gt;&lt;max_length&gt;4000&lt;/max_length&gt;&lt;model display_value="EC2 Instance Remediation and Incident Creation"&gt;effad6039ff362107f4460e2b824aba9&lt;/model&gt;&lt;model_id&gt;effad6039ff362107f4460e2b824aba9&lt;/model_id&gt;&lt;model_table&gt;sys_hub_flow_snapshot&lt;/model_table&gt;&lt;name&gt;var__m_sys_hub_flow_input_effad6039ff362107f4460e2b824aba9&lt;/name&gt;&lt;next_element/&gt;&lt;order&gt;100&lt;/order&gt;&lt;primary&gt;false&lt;/primary&gt;&lt;read_only&gt;false&lt;/read_only&gt;&lt;read_roles/&gt;&lt;reference/&gt;&lt;reference_cascade_rule/&gt;&lt;reference_floats&gt;false&lt;/reference_floats&gt;&lt;reference_key/&gt;&lt;reference_qual/&gt;&lt;reference_qual_condition/&gt;&lt;reference_type/&gt;&lt;sizeclass/&gt;&lt;spell_check&gt;false&lt;/spell_check&gt;&lt;staged&gt;false&lt;/staged&gt;&lt;sys_class_name&gt;sys_hub_flow_input&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:23&lt;/sys_created_on&gt;&lt;sys_id&gt;ebfad6039ff362107f4460e2b824abb8&lt;/sys_id&gt;&lt;sys_mod_count&gt;1&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package/&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:57:47&lt;/sys_updated_on&gt;&lt;table_reference&gt;false&lt;/table_reference&gt;&lt;text_index&gt;false&lt;/text_index&gt;&lt;unique&gt;false&lt;/unique&gt;&lt;use_dependent_field&gt;false&lt;/use_dependent_field&gt;&lt;use_dynamic_default&gt;false&lt;/use_dynamic_default&gt;&lt;use_reference_qualifier&gt;simple&lt;/use_reference_qualifier&gt;&lt;virtual&gt;false&lt;/virtual&gt;&lt;virtual_type&gt;script&lt;/virtual_type&gt;&lt;widget/&gt;&lt;write_roles/&gt;&lt;xml_view&gt;false&lt;/xml_view&gt;&lt;/sys_hub_flow_input&gt;&lt;sys_hub_action_input_action_instance action="delete_multiple" query="action_input=ebfad6039ff362107f4460e2b824abb8"/&gt;&lt;sys_hub_flow_output action="delete_multiple" query="model=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_hub_alias_mapping action="delete_multiple" query="source_id=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_hub_trigger_instance_v2 action="delete_multiple" query="flow=effad6039ff362107f4460e2b824aba9^sys_idNOT IN23fad6039ff362107f4460e2b824abf2"/&gt;&lt;sys_hub_trigger_instance_v2 action="INSERT_OR_UPDATE"&gt;&lt;comment/&gt;&lt;display_text/&gt;&lt;flow display_value="EC2 Instance Remediation and Incident Creation"&gt;effad6039ff362107f4460e2b824aba9&lt;/flow&gt;&lt;name&gt;Created or Updated&lt;/name&gt;&lt;published_version/&gt;&lt;remote_sys_id/&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:24&lt;/sys_created_on&gt;&lt;sys_id&gt;23fad6039ff362107f4460e2b824abf2&lt;/sys_id&gt;&lt;sys_mod_count&gt;5&lt;/sys_mod_count&gt;&lt;sys_scope/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 17:53:13&lt;/sys_updated_on&gt;&lt;trigger_definition display_value="Created or Updated"&gt;a45d9180c32222002841b63b12d3aea7&lt;/trigger_definition&gt;&lt;trigger_inputs&gt;H4sIAAAAAAAA/9Va227bOBD9FUFPu4B3oYttxelT1km2AdIacNzuQxAIFEXZxMqUK1JK3CL/vkPdLOvi+KJ03TzEEUlxzgzPnCHNPP5QfeQQX71UZ8jxidpTKRMkZMifrVcEmoVsthlayr4lYi4SQbhWL0UYkZ7qhcFyRpYrHwkY7CGfQ2MQuiRUL/WeGiM/Ig9rfufCTPB+Mk02p5p1w/OLzRm2CTbsZcCoCGwteaCMC8SwHOlSDjbWX7MXbsaGcrfpxQvquyFh6uXjU09doRDMCAnhR6WLShzY04k+utCwacCPphkXfd0Zmo5uuCYiSIMJqzGp4BYNodk4TV4EYS5xi3jUohYS5E6Yvy6NeOH0O8x5oclejwBiTNKYFY92FoS0GS8CislkJWjA0pYUXdoZ+NGSfU5Ry/ARD0W+yMMHLRGH+chKAmWiwOE9LILnaW7wlrLEp6zTDzDyiyckREidSBAuw+xRHwJupxHhQRQm6Kc348n02v7najb+eDO1pzcPs+ndeHZzrb4mftnfIjljijDDYqfuvBZrfkuJL5eNr7kN69dTOQ7pSlxhQeOcc6+9DY/HAXNpEpUal3Hexbe5nHu/i8ya1kpnXLKYUzrnrg0fIuLjj1ef/wb3J5Pb24MJa2mW6+pthMVOibBl5xvQiYY4lB3cRd2spZ27fU37n9ibadGx5F0GLvGvN9Op0DmfA50pW0VCxiiPix2sSCjjAe+pX6/us2X9kH3eTiefPhRLDe89Iya4DYKGXNcuRV2aAF/eyoI0JvVUeDsJwojBFHaxnvVUSBagWIl7ysHxR0jkPMrJlNDv3WdTTiOmBLDw8EvBUQhBFkouiN7dEs2ztfEeiE+wKJHI+8LLT58o55TNS6gLo0lUajYLc0BGJXcptc1PNP7UpQ7Ugx5XglkpYwcrgY77hmY6Q82SOqDDn56uWdoAea6pac5FSQnqYFpRigolOlSEw/SAJxT09yBcNbAZZK2cA3uRJ95mXu66JEYmO+NuoOkdQTMktIp8mgfpZ0HGtPl6m5O7XOt404DcWJZId185lAP20D3PD55Buo/QPAfhf+dhEDG3KkJyToUyZTNC+S2L3+8d6p8XhGQ3gO0R56R8m7DnxEVs3YHmGaZOrGF/qIHUmVLlBqORg5HhedbQIrpe0bwNjEZsZ6x1b3AsbiJpm+410iVuYtkBincCwJr6HQzwdN3L6Nioemnfr6FvzwvCbIAa2r5UsJrMzX3qkryv2xyvmY43WX1qnmNn5A4GloUtOOFAnnt94iC9bwzQyBqaxKvkeQ3KLpiiITLveO6RR1VpvkUDvqRd53WCf0+yciKELD2HV2QGO9XkHZQaKVVFuRhKIiVBqHwO2B93m3HKA4Filxx5uyrN+6CQC6u8LwwnEIva3gBM/wXtW6blnrIlKmd3aKqQJN729VRhQYaBRrrZIizWsElYNmDaYZ7pVmLPvIhbM6xpT7EvzePGbGndBBxB3Ao5yruDHduXroKidx4U4/2CYp68ZcozsPWkeAzYX6hwJXuIU6qXtEnswCtL9nWgQIcCRhTqKdl3jXDwd9aKWBAIqQ97YzCoSOunanW5dtShFAz+uUDS3XathkGzkm2bzq88VajQ7RmXuCYeuW0lqm+17n3b61Sl+0yL1cG5EDel1s6Kddi81Tkba1aJqNs82LMadep1c0k6zevGovSW16eXm10n9AYU519IJOhZugxHlI8gvd0uqTXu8rIlYvRbRGy8QGyeXqTkhm4hzgThhZIOUdIhXRYA/xmtuVqtREBamRfZ187QABnCUv3qyjKJSbiu+SoblWjlyuLwk4uPsaP45PeQXITw5nxdyrzcjwO/S3VGkF0DDZu6btZukgflm+Rt6rYDaiksxrGFZUGTK9iS+Wx5BF2SRMaKe1RliQReEN5TYA2TO4tE5WjIRTL6T7XDQxUu3+1kmdlUd1pzJ25Lu1Yd35EOcTWRmoS7gdpV+pSle+fxaYf7eifuG124bx7nfv/kypVFpLl0ZdHrtlwd8R80anO9evoPM0/uKwUmAAA=&lt;/trigger_inputs&gt;&lt;trigger_outputs/&gt;&lt;trigger_type&gt;record_create_or_update&lt;/trigger_type&gt;&lt;/sys_hub_trigger_instance_v2&gt;&lt;sys_hub_action_instance_v2 action="delete_multiple" query="flow=effad6039ff362107f4460e2b824aba9^sys_idNOT IN6ffad6039ff362107f4460e2b824abef,6ffad6039ff362107f4460e2b824abf0,abfad6039ff362107f4460e2b824abf1"/&gt;&lt;sys_hub_action_instance_v2 action="INSERT_OR_UPDATE"&gt;&lt;action_type display_value="AI Search Custom"&gt;2e324300819fea147f445b4606b6379e&lt;/action_type&gt;&lt;action_type_parent display_value="AI Search Custom"&gt;dcfee7fd81032ad07f445b4606b637b8&lt;/action_type_parent&gt;&lt;attributes/&gt;&lt;comment/&gt;&lt;compiled_snapshot&gt;2e324300819fea147f445b4606b6379e&lt;/compiled_snapshot&gt;&lt;display_text/&gt;&lt;flow display_value="EC2 Instance Remediation and Incident Creation"&gt;effad6039ff362107f4460e2b824aba9&lt;/flow&gt;&lt;generation_source/&gt;&lt;order&gt;1&lt;/order&gt;&lt;parent_ui_id/&gt;&lt;sys_class_name&gt;sys_hub_action_instance_v2&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:24&lt;/sys_created_on&gt;&lt;sys_id&gt;6ffad6039ff362107f4460e2b824abef&lt;/sys_id&gt;&lt;sys_mod_count&gt;1&lt;/sys_mod_count&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:24&lt;/sys_updated_on&gt;&lt;ui_id&gt;1e0a50cf-5693-465b-8393-c337b5970a52&lt;/ui_id&gt;&lt;values&gt;H4sIAAAAAAAA/+1VTU/bQBD9K9aeWilO7dj5cG6IgFSJQlUoF0DReD1OVtqszXodmiL+e2dt54MEKKlKxaHHfd7xvHlvn+bqnomEDVkPgk4YeN7Aj1IEP+ynYdiNw57Xi3tBH5C1mIIZ0s0CQfPp2KCeETgHWVr06LDjFKjnqB2hCgOKo6NxhokAIzJFNxNR5BIWl68u4FMhE42KDa9uWiwHTf2pKxveb3167QASYpR09byawLmoJ3hyLLPIK9BooSbN+WRZvgQznVg6fovhD4MqQeKRgiywxWagEjCZXrCh0SUBGiE5U3KxujEVytDPRgvqL7hTt3duS9QL5wO2J+2Wc12JJFy/E4Td3qY61+wjs01+FOIn8Rx4nmdbpEiacEucbRzHjfI1nI7AAI1QclPq5iqfZoJjUauZYAqlNIebWH3hLK+cqUoMxHJZnclypk5rGdnqB0ujCSkLIoG5lcgO3SiQnk+zu29LlsdCVWo2H2XGQa5OYEjzuDSWzz0rxcWWPTWyYxBKkkyZ8QzynJBxrrO5qLoQ6Vl7IunQTmV2R+wKMVFt4HbCNlkH7WPCRxV8CVrYcb/Qb6jYtvuuBFn12T68LkQRwKDjQhdDN+z76A78tO8mEIA/wF7fSwP20GLFojiUUBRrocih8W1px6xlawQa1xrbEq5Fbg6I1BwbLR5aTWA7nZfeexysX7bMJmONBVlSbATW342kfal75+4VPJa5O1JWRWeEBoTExDnJJpPaqCeZNhmMs0wiqK0QXhDXT8dWkXUQOy8HsUF2kriKUfh+Q9RY06CjJ317q5StDXgcs0cW/JOoxXEIfhx1XM4D7oYeT90IvYHbTbiHXhL0ozR5g6j18MUn3ttZIkR+XCHruJ3TqiP3na+ZNiApA5WRTrOKDvJcCv7MptyndM+d+fvBtnYmdXNO68meHXmf3Rn80e78v/jew+KLAggQInR5GqduGPVDFzCkSIZe7AdR6Hejv5nGm18GRg+8qwoAAA==&lt;/values&gt;&lt;/sys_hub_action_instance_v2&gt;&lt;sys_hub_action_instance_v2 action="INSERT_OR_UPDATE"&gt;&lt;action_type display_value="Post a Message"&gt;41ca0f433be0030057a4a2e334efc474&lt;/action_type&gt;&lt;action_type_parent display_value="Post a Message"&gt;d3b4e24b3ba0030057a4a2e334efc4e4&lt;/action_type_parent&gt;&lt;attributes/&gt;&lt;comment/&gt;&lt;compiled_snapshot&gt;41ca0f433be0030057a4a2e334efc474&lt;/compiled_snapshot&gt;&lt;display_text/&gt;&lt;flow display_value="EC2 Instance Remediation and Incident Creation"&gt;effad6039ff362107f4460e2b824aba9&lt;/flow&gt;&lt;generation_source/&gt;&lt;order&gt;2&lt;/order&gt;&lt;parent_ui_id/&gt;&lt;sys_class_name&gt;sys_hub_action_instance_v2&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:24&lt;/sys_created_on&gt;&lt;sys_id&gt;6ffad6039ff362107f4460e2b824abf0&lt;/sys_id&gt;&lt;sys_mod_count&gt;6&lt;/sys_mod_count&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:49&lt;/sys_updated_on&gt;&lt;ui_id&gt;8f50356c-3b59-4071-adeb-d97e137d3697&lt;/ui_id&gt;&lt;values&gt;H4sIAAAAAAAA/+2WXW/aMBSG/0qUa0hDEhrgZppoq1VqV6lVu4u2ik5sBzyMk9kOlDH++07IB3StEEy9qrizj+3j97x5fJTHpc2pPbAJJeAmge/HzHV91+2GEIDHfD9gCQnCU7tlS5gy3AnjaM7icZpOolwJjM9A5MUCDinXmYDFwyZCxlxQxaQ9eHxu2RkoTGKYsgfLf5b2VSEgZgK3/ig1WPe3Vzu0mUVWxLVRXI6q+VWV4a4OpooWityWzV4Mk5ShlASEZi17CpKCSdWiiSgG9EaKTWDMpSlrncKL5r/xvp7rusXOhGF5pHKimUaVS2U4OQMDKCUnJleNaSknTJfGUJZALsxwO1ZuuMkMT2V5xEAs6tOpyKfye+mI3STY+ii5RhEsK0ottFeFJHfjdH5bq7zgcu1KtShSAqKZgUHv4twUepY2E2yKiaIpZBk6GmUqnfH1YdQydUYCJ04i0jleqvlIOkAK4Q46C84Fxs/W4QdQvKjiGtPg4VXL1gs9FKD1phY0MfqVF0rKyqoaotKG4ghRPDNf8YIZq+SuWhXj7k66ev4rjqZMaxixLb7Ph551KbUBdMdKgAv8XhZFmolhdGAtl0NkA4dWqqz7jBbDqOOQXKGfxuHVyai4YrXC7R3mQtclSbt72vfbwWk3bvd8HBHfD+NuP8RVz9ECyKQWs1o9yaHgZGI95VgBGRuT6cHJySRX0MaHods/c9EOQq/XRgJDB0OOZmqGrLRlOnfwa5xImEUmdWj6JVd8nYZO4miCy4LRESsW0PaI03KtE3rd0PVZP/FDz+u4YRIEpy7z4p4XQBzSP9/Ob8/XW9ETLLxJZIEynAjmvG0LRyP/18jDuukevNfd9Lqh/b0XcEgX7Ry76KfsonWwkLoFB87ea7mrpukGnZ0QJq+QQ0vVevahfxV7SKjfwf1GwLuqDnkJ3vElfMqX0KDd6+7iqg+vICJjkJJ98P/yHgpqsofN/e9pOoRr/8j15+aa9ndRBd1XDHGCOT8U6j2ur6G+LC9/o+YQnIMjzp8T5+e/kjWr2NwQAAA=&lt;/values&gt;&lt;/sys_hub_action_instance_v2&gt;&lt;sys_hub_action_instance_v2 action="INSERT_OR_UPDATE"&gt;&lt;action_type display_value="Create or Update Record"&gt;ab575ae253b3230034c6ddeeff7b12f1&lt;/action_type&gt;&lt;action_type_parent display_value="Create or Update Record"&gt;e057d2e253b3230034c6ddeeff7b1261&lt;/action_type_parent&gt;&lt;attributes/&gt;&lt;comment/&gt;&lt;compiled_snapshot&gt;ab575ae253b3230034c6ddeeff7b12f1&lt;/compiled_snapshot&gt;&lt;display_text/&gt;&lt;flow display_value="EC2 Instance Remediation and Incident Creation"&gt;effad6039ff362107f4460e2b824aba9&lt;/flow&gt;&lt;generation_source/&gt;&lt;order&gt;3&lt;/order&gt;&lt;parent_ui_id/&gt;&lt;sys_class_name&gt;sys_hub_action_instance_v2&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:24&lt;/sys_created_on&gt;&lt;sys_id&gt;abfad6039ff362107f4460e2b824abf1&lt;/sys_id&gt;&lt;sys_mod_count&gt;1&lt;/sys_mod_count&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:24&lt;/sys_updated_on&gt;&lt;ui_id&gt;654743c2-7d54-4627-bd05-d425d9d112be&lt;/ui_id&gt;&lt;values&gt;H4sIAAAAAAAA/+VUXWvbMBT9K0LPxqRJ0468jXSBwtbC0vWla40sXSeisuRJclMv5L/vyrKTkGXdCmUw9mbdz3PPvT53ayoFndDh+fh8zGA4HuWj4WgwGJ3yMyEAiuI8PxkWpzShmpWAkZ7lCrL2kdAnpupglJpLAdqjSUhXKdbcdp7LnYcvpRIWNJ3c3Se0YhZreLB0sj5w/SkixXJQGHoTIJGrCOkYTN9UR20fjxUwVgRQg4TCswctANEUTDlIaMm0YN7Yhk68rdFggYlrrZptxFLiqBNKQ+yzk9+x7btBiCsAx+MQfdtn1rEVzcUF82yOlbmvbRfKl0ZycJEYAQWrlZ/u22LAdeWl0TGlHbPLNqou9VWkhG4L9MtBS+0QBFRhzoC8G6OYL83qc49yJnVLSedUhjO1fTHvrcxrH/CsaS1vjnAdrT3bgTo0goISe2YlqyqpF1llzZNs+yDsMl0ofKSFMivE5+RCp4yHGVPcAEtnaL9ozbfMytDrE5bB5E1CXeOmijm3Gxv5zr7VAXQkoRs3i4yFFG5l5d9jgyfoJtsk/a+Rv3iIbHdzhQQl3N5v4ZbG+gC/LY/gv9aYLz5Mh+RSO8+Q2wlZr6d4Rh4EMZZ8qUT4zE5SXlsk36eyC2y53GyIdESYlU4feCnyjMtY8uUim83DytjHTBtcU0zo/0vCuzxWe1MyL3G3qiF5QwJKiysSkgXoJKwiJXMAMleMP5ICO+37F7UUAWj6swj8tzy8UvJ+f2m95M36Uzs8vV7qoMQFeMjiKR7IXeckt52zk7yTt5K8s/Fg8C+pXpzsDUTvkPW/KHzYrHKAv1mM7tu9Xg/3lPsXynj/A+IbMhM2CAAA&lt;/values&gt;&lt;/sys_hub_action_instance_v2&gt;&lt;sys_hub_sub_flow_instance_v2 action="delete_multiple" query="flow=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_hub_flow_logic_instance_v2 action="delete_multiple" query="flow=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_hub_pill_compound action="delete_multiple" query="attached_to=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_hub_flow_variable action="delete_multiple" query="model=effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_documentation action="INSERT_OR_UPDATE"&gt;&lt;element&gt;changed_fields&lt;/element&gt;&lt;help/&gt;&lt;hint/&gt;&lt;label&gt;Changed Fields&lt;/label&gt;&lt;language&gt;en&lt;/language&gt;&lt;name&gt;var__m_sys_hub_flow_input_effad6039ff362107f4460e2b824aba9&lt;/name&gt;&lt;plural/&gt;&lt;sys_class_name&gt;sys_documentation&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:23&lt;/sys_created_on&gt;&lt;sys_id&gt;23fad6039ff362107f4460e2b824abbd&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:23&lt;/sys_updated_on&gt;&lt;url/&gt;&lt;url_target/&gt;&lt;/sys_documentation&gt;&lt;sys_documentation action="INSERT_OR_UPDATE"&gt;&lt;element&gt;table_name&lt;/element&gt;&lt;help/&gt;&lt;hint/&gt;&lt;label&gt;Table Name&lt;/label&gt;&lt;language&gt;en&lt;/language&gt;&lt;name&gt;var__m_sys_hub_flow_input_effad6039ff362107f4460e2b824aba9&lt;/name&gt;&lt;plural/&gt;&lt;sys_class_name&gt;sys_documentation&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:23&lt;/sys_created_on&gt;&lt;sys_id&gt;6ffad6039ff362107f4460e2b824abe8&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:23&lt;/sys_updated_on&gt;&lt;url/&gt;&lt;url_target/&gt;&lt;/sys_documentation&gt;&lt;sys_documentation action="INSERT_OR_UPDATE"&gt;&lt;element&gt;current&lt;/element&gt;&lt;help/&gt;&lt;hint/&gt;&lt;label&gt;Record&lt;/label&gt;&lt;language&gt;en&lt;/language&gt;&lt;name&gt;var__m_sys_hub_flow_input_effad6039ff362107f4460e2b824aba9&lt;/name&gt;&lt;plural/&gt;&lt;sys_class_name&gt;sys_documentation&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:23&lt;/sys_created_on&gt;&lt;sys_id&gt;a7fad6039ff362107f4460e2b824abb6&lt;/sys_id&gt;&lt;sys_mod_count&gt;0&lt;/sys_mod_count&gt;&lt;sys_name/&gt;&lt;sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_package&gt;&lt;sys_policy/&gt;&lt;sys_scope display_value="EC2 Monitoring and Remediation"&gt;0870700f9ff322107f4460e2b824ab4c&lt;/sys_scope&gt;&lt;sys_update_name/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-10 01:44:23&lt;/sys_updated_on&gt;&lt;url/&gt;&lt;url_target/&gt;&lt;/sys_documentation&gt;&lt;sys_choice action="delete_multiple" query="name=var__m_sys_hub_flow_input_effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_choice action="delete_multiple" query="name=var__m_sys_hub_flow_output_effad6039ff362107f4460e2b824aba9"/&gt;&lt;sys_hub_flow action="UPDATE"&gt;&lt;sys_id&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/sys_id&gt;&lt;latest_snapshot&gt;effad6039ff362107f4460e2b824aba9&lt;/latest_snapshot&gt;&lt;compiler_build&gt;glide-yokohama-12-18-2024__patch1-02-21-2025_03-05-2025_2133.zip&lt;/compiler_build&gt;&lt;/sys_hub_flow&gt;&lt;sys_flow_trigger_plan action="delete_multiple" query="plan_id=1e38564b9fb362107f4460e2b824ab4f^sys_idNOT IN27fa1a039ff362107f4460e2b824ab1b"/&gt;&lt;sys_flow_trigger_plan action="INSERT_OR_UPDATE"&gt;&lt;binding_strategy&gt;com.snc.process_flow.engine.binding.Every&lt;/binding_strategy&gt;&lt;plan&gt;{"type":"PlanProxy","persistor":{"@class":".ChunkingPlanPersistor","table":"sys_flow_trigger_plan","id":"27fa1a039ff362107f4460e2b824ab1b","name":"plan","plan_signature":null}}&lt;/plan&gt;&lt;plan_id&gt;1e38564b9fb362107f4460e2b824ab4f&lt;/plan_id&gt;&lt;snapshot&gt;effad6039ff362107f4460e2b824aba9&lt;/snapshot&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-10 01:44:24&lt;/sys_created_on&gt;&lt;sys_domain&gt;global&lt;/sys_domain&gt;&lt;sys_domain_path&gt;/&lt;/sys_domain_path&gt;&lt;sys_id&gt;27fa1a039ff362107f4460e2b824ab1b&lt;/sys_id&gt;&lt;sys_mod_count&gt;9&lt;/sys_mod_count&gt;&lt;sys_overrides/&gt;&lt;sys_scope/&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-12 02:06:50&lt;/sys_updated_on&gt;&lt;trigger display_value=""&gt;2fb8bd579f3722107f4460e2b824ab15&lt;/trigger&gt;&lt;/sys_flow_trigger_plan&gt;&lt;sys_flow_subflow_plan action="delete_multiple" query="plan_id=1e38564b9fb362107f4460e2b824ab4f"/&gt;&lt;/record_update&gt;</payload>
+<payload_hash>-1186386093</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>9a1001fb9fb322107f4460e2b824abf6</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb9709a0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>EC2 Instance Remediation and Incident Creation</target_name>
+<type>Flow</type>
+<update_domain>global</update_domain>
+<update_guid>fc7678f7e77322107d7ae38c46b7ba0e</update_guid>
+<update_guid_history>fc7678f7e77322107d7ae38c46b7ba0e:-1186386093,c85338ffeb332210d264347a3e67fa3c:3272806,c343f4ff853322103380c54dbc98e231:1750340116,614374ff76332210c8700d7039864ae3:-643420780,059ddb1b79b362102cd8016360c2c5ce:557851314,a09d9b1bfcb36210ce7eaa91811fdfa7:1657262238,4b0c175739b36210e2a347c030f08748:-1439699938,0e0cd357d2b36210f8eaba21e7db2f43:-1026435279,190c93579eb36210c65500fb44e5ce70:473709817,538b5e17797b2210f31b94716cdb9414:-1804500023,fa8b1e17067b221036a39c31d9710c1e:-1676595753,2e3996df5f3b2210cd634f8ac5f11de1:-1822966158,ad3996dfcf3b2210079115903d616c08:593441926,383956df593b22100898f6eead6dc410:-919824218,d368965f3e3b22106a6997e1df2dd4a8:-1814910970,23b8bd57b2372210b2ea223f62ce643f:439669782,8fb87d573a3722107cb8a3008054402f:713662620,67a8f957ee3722108ecd40adf8e8d71b:-1248138218,6608f11791372210b9d7177c2db3eb16:-1595654438,0608b117b8372210df207c1665abe514:-1344050242,8bd7b9d31a372210acf0b9991ba548f4:387027789,4337359320372210af1dd4281d28ecc8:161264030,30a5399f7ef3221044ecb13d19e49934:-1293514226,48a5b59f5cf32210c71c35923a38eca8:-338110663,a185f19ff6f32210b8c6efbf3760f53d:1701796427,b625755fc9f322109291a83ba14f4cdc:-2005400305,4a25355fa8f32210a35f0d5097d6e5a6:-1676625054,02ea2197a5b322108eba1a6b132e9da4:-1622536523,5deaed5755b3221012a83b5e7d051e84:1649099927,80aae15755b3221012fe7aa3c3e4eee7:-673972201,599aa157b2b322100aaadc1cad505b61:1140085492,ec0a2dd3ccb32210b3be37b2d12dfc95:-586906455,c81edac74bf36210680bbd213cf81d1a:1732474514,af0e9ac724f36210b88cf4cde8102325:-664255394,6e0e5ac7c6f36210ee4e575fe8838331:-5341218,0f8dd68769f3621014a8078c418b6103:-1000344926,0c2dd647e4f3621026284a6ca0028ea2:-2146736431,550b5a03f0f3621005fcc47dfabb4f78:1469065282,f7fa1a0335f36210c3303f4306950a40:1201639993,57fad60331f362102b0923bcac2e556d:1020906053,ef6a92cf69b36210e825f973e2a798fa:-991836440,2399964f67b362100ad2e5e5abd64575:1002752840,f6499a0ff3b36210421692c392690261:1413044521,df29960f43b362102a7e4b3707f790a0:566719022,a029160f45b362108959a3a1b21e955e:-1431360255,89d85acbf9b362104c465f9575571893:1442026404,45b856cbc0b3621088df9681a64a1928:-1729775879,a3785e8b1bb36210e35d89a7545f61ce:-1996078316,75689a8bafb3621070479466b28cba87:1285359916,ea38564bf4b3621073cd12d9d4f18254:-953770775</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>syslog_01bd1e879ff362107f4460e2b824abb0</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="syslog"><syslog action="INSERT_OR_UPDATE"><context_map>{"_page_name":"api/now/processflow/flow/1e38564b9fb362107f4460e2b824ab4f/test","_system_id":"kura-labs-jul-4728-0007.azure.clabs:labinstance001_443","_logged_in_user":"admin","_script_record":"dcfee7fd81032ad07f445b4606b637b8","_scope":"global","_user":"admin","_is_impersonating":"false","_txid":"9cbd16cb9fb3","_session_id":"835954039F3322107F4460E2B824AB8C","_script_table":"sys_hub_action_type_definition"}</context_map><level>0</level><message>AI Search SUCCESS: Found 1 items using app: Service Portal Default Search Application</message><sequence>1993156797f0000001</sequence><source>*** Script</source><source_application_family display_value="">_app_family</source_application_family><source_package display_value="Global" source="global">global</source_package><sys_class_name>syslog</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:56:14</sys_created_on><sys_id>01bd1e879ff362107f4460e2b824abb0</sys_id></syslog></record_update>]]></payload>
+<payload_hash>1030817226</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>9e1001fb9fb322107f4460e2b824abf5</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bc2fe1a0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>01bd1e879ff362107f4460e2b824abb0</target_name>
+<type>Log Entry</type>
+<update_domain>global</update_domain>
+<update_guid>edd83c3f0273221095cfe8441ab15e57</update_guid>
+<update_guid_history>edd83c3f0273221095cfe8441ab15e57:1030817226</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>x_snc_ec2_monito_0_remediation_log_01b37d5b9ff322107f4460e2b824ab6e</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="x_snc_ec2_monito_0_remediation_log"><x_snc_ec2_monito_0_remediation_log action="INSERT_OR_UPDATE"><attempted_status>On</attempted_status><ec2_instance display_value="Created 2025-09-10 01:17:09">e4c4de439fb362107f4460e2b824ab8c</ec2_instance><error_message/><http_status_code>201</http_status_code><request_payload>{"instance_id":"i-0566afcf28657c063"}</request_payload><response_payload>{"queued":true,"queue_id":1152,"status":"pending"}</response_payload><response_time/><success>true</success><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 17:31:13</sys_created_on><sys_id>01b37d5b9ff322107f4460e2b824ab6e</sys_id><sys_mod_count>0</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 17:31:13</sys_updated_on><timestamp>2025-09-10 17:31:13</timestamp></x_snc_ec2_monito_0_remediation_log></record_update>]]></payload>
+<payload_hash>1890559145</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>9e10c1bf9fb322107f4460e2b824ab4e</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bb748cb0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>01b37d5b9ff322107f4460e2b824ab6e</target_name>
+<type>Remediation Log</type>
+<update_domain>global</update_domain>
+<update_guid>1ee5f837a5732210251ce88b6680e483</update_guid>
+<update_guid_history>1ee5f837a5732210251ce88b6680e483:1890559145</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_0b05da839fb362107f4460e2b824ab06</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description>Default access control on x_snc_ec2_monito_0_remediation_log</description><local_or_existing>Local</local_or_existing><name>x_snc_ec2_monito_0_remediation_log</name><operation display_value="read">read</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:18:26</sys_created_on><sys_id>0b05da839fb362107f4460e2b824ab06</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_remediation_log</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_0b05da839fb362107f4460e2b824ab06</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:18:26</sys_updated_on><type display_value="record">record</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>-1811058319</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>d21001fb9fb322107f4460e2b824abf7</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd4ed510000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_remediation_log</table>
+<target_name>x_snc_ec2_monito_0_remediation_log</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>6c5dfc7782b32210aeb92bcd9ebc0c2e</update_guid>
+<update_guid_history>6c5dfc7782b32210aeb92bcd9ebc0c2e:-1811058319,df05da8338b362102d1f560f64f04a08:-1811058319</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_db_object_8df31ecf9f7362107f4460e2b824abb9</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_db_object"><sys_db_object action="INSERT_OR_UPDATE"><access>public</access><actions_access>false</actions_access><alter_access>false</alter_access><caller_access/><client_scripts_access>false</client_scripts_access><configuration_access>false</configuration_access><create_access>false</create_access><create_access_controls>true</create_access_controls><delete_access>false</delete_access><filter_extension/><is_extendable>false</is_extendable><label>EC2 Instance</label><live_feed_enabled>false</live_feed_enabled><name>x_snc_ec2_monito_0_ec2_instance</name><number_ref/><provider_class/><read_access>true</read_access><scriptable_table>false</scriptable_table><super_class/><sys_class_name>sys_db_object</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:14:17</sys_created_on><sys_id>8df31ecf9f7362107f4460e2b824abb9</sys_id><sys_mod_count>0</sys_mod_count><sys_name>EC2 Instance</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_db_object_8df31ecf9f7362107f4460e2b824abb9</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:14:17</sys_updated_on><update_access>false</update_access><user_role display_value="x_snc_ec2_monito_0.ec2_instance_user" name="x_snc_ec2_monito_0.ec2_instance_user">66c0304f9ff322107f4460e2b824abfa</user_role><ws_access>true</ws_access></sys_db_object></record_update>]]></payload>
+<payload_hash>-966310381</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>d61001fb9fb322107f4460e2b824abf6</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bbe5c3a0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_ec2_instance</table>
+<target_name>EC2 Instance</target_name>
+<type>Table</type>
+<update_domain>global</update_domain>
+<update_guid>d3a77c7b1f732210b1ad3a11295a7de5</update_guid>
+<update_guid_history>d3a77c7b1f732210b1ad3a11295a7de5:-966310381,cf14d203c1b36210f348c5f3691613a6:-966310381</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>kb_knowledge_1725703e9f3722107f4460e2b824ab7d</name>
+<payload>&lt;?xml version="1.0" encoding="UTF-8"?&gt;&lt;record_update sys_domain="global" table="kb_knowledge"&gt;&lt;kb_knowledge action="INSERT_OR_UPDATE"&gt;&lt;active&gt;true&lt;/active&gt;&lt;article_id&gt;1725703e9f3722107f4460e2b824ab7d&lt;/article_id&gt;&lt;article_type&gt;text&lt;/article_type&gt;&lt;author display_value="System Administrator"&gt;6816f79cc0a8016401c5a33be04be441&lt;/author&gt;&lt;base_version/&gt;&lt;can_read_user_criteria/&gt;&lt;cannot_read_user_criteria/&gt;&lt;category/&gt;&lt;cmdb_ci/&gt;&lt;description/&gt;&lt;direct&gt;false&lt;/direct&gt;&lt;disable_commenting&gt;false&lt;/disable_commenting&gt;&lt;disable_suggesting&gt;false&lt;/disable_suggesting&gt;&lt;display_attachments&gt;false&lt;/display_attachments&gt;&lt;display_number&gt;KB0010506 v1.0&lt;/display_number&gt;&lt;flagged&gt;false&lt;/flagged&gt;&lt;generated_with_now_assist&gt;false&lt;/generated_with_now_assist&gt;&lt;helpful_count&gt;0&lt;/helpful_count&gt;&lt;image/&gt;&lt;instrumentation_metadata&gt;{"firstLoadTimestamp":1757374864709,"isGenAiGenerated":false,"isGenAiMultiTaskCancelled":false,"taskList":[],"timeTakenToFirstSave":64299,"timeTakenToPublish":487631}&lt;/instrumentation_metadata&gt;&lt;kb_category/&gt;&lt;kb_knowledge_base display_value="IT"&gt;a7e8a78bff0221009b20ffffffffff17&lt;/kb_knowledge_base&gt;&lt;latest&gt;true&lt;/latest&gt;&lt;latest_aqi/&gt;&lt;meta/&gt;&lt;meta_description&gt;Run the UI Action 'Trigger EC2 Remediation' on the associated record.&lt;/meta_description&gt;&lt;number&gt;KB0010506&lt;/number&gt;&lt;ownership_group/&gt;&lt;published&gt;2025-09-08&lt;/published&gt;&lt;rating/&gt;&lt;replacement_article/&gt;&lt;retired/&gt;&lt;revised_by/&gt;&lt;roles/&gt;&lt;scheduled_publish_date/&gt;&lt;short_description&gt;EC2 Server Remediation&lt;/short_description&gt;&lt;source/&gt;&lt;summary display_value="KB0010506"&gt;0f65f8fa9f3722107f4460e2b824abf7&lt;/summary&gt;&lt;sys_class_name&gt;kb_knowledge&lt;/sys_class_name&gt;&lt;sys_created_by&gt;admin&lt;/sys_created_by&gt;&lt;sys_created_on&gt;2025-09-08 23:42:08&lt;/sys_created_on&gt;&lt;sys_domain&gt;global&lt;/sys_domain&gt;&lt;sys_domain_path&gt;/&lt;/sys_domain_path&gt;&lt;sys_id&gt;1725703e9f3722107f4460e2b824ab7d&lt;/sys_id&gt;&lt;sys_mod_count&gt;5&lt;/sys_mod_count&gt;&lt;sys_updated_by&gt;admin&lt;/sys_updated_by&gt;&lt;sys_updated_on&gt;2025-09-08 23:49:12&lt;/sys_updated_on&gt;&lt;sys_view_count&gt;1&lt;/sys_view_count&gt;&lt;taxonomy_topic/&gt;&lt;text&gt;&lt;![CDATA[&lt;p&gt;Run the UI Action &amp;#39;Trigger EC2 Remediation&amp;#39; on the associated record.&lt;/p&gt;]]&gt;&lt;/text&gt;&lt;topic&gt;General&lt;/topic&gt;&lt;u_keywords&gt;EC2, server, instance, restart, AWS, virtual machine, cloud server, EC2 server, reboot&lt;/u_keywords&gt;&lt;use_count&gt;0&lt;/use_count&gt;&lt;valid_to&gt;2100-01-01&lt;/valid_to&gt;&lt;version display_value="1.0"&gt;6a0778329f7722107f4460e2b824ab94&lt;/version&gt;&lt;view_as_allowed&gt;true&lt;/view_as_allowed&gt;&lt;wiki/&gt;&lt;workflow_state&gt;published&lt;/workflow_state&gt;&lt;/kb_knowledge&gt;&lt;sys_translated_text action="delete_multiple" query="documentkey=1725703e9f3722107f4460e2b824ab7d"/&gt;&lt;/record_update&gt;</payload>
+<payload_hash>1699665009</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>da1001fb9fb322107f4460e2b824abf5</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bba0d3f0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>KB0010506 v1.0</target_name>
+<type>Knowledge</type>
+<update_domain>global</update_domain>
+<update_guid>6296fcb752732210b50b58e684a86d32</update_guid>
+<update_guid_history>6296fcb752732210b50b58e684a86d32:1699665009</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="Global">global</application>
+<category>customer</category>
+<comments/>
+<name>x_snc_ec2_monito_0_ec2_instance_e4c4de439fb362107f4460e2b824ab8c</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="x_snc_ec2_monito_0_ec2_instance"><x_snc_ec2_monito_0_ec2_instance action="INSERT_OR_UPDATE"><instance_id>i-0566afcf28657c063</instance_id><instance_name>Codon-175-9</instance_name><instance_status>OFF</instance_status><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:17:09</sys_created_on><sys_id>e4c4de439fb362107f4460e2b824ab8c</sys_id><sys_mod_count>34</sys_mod_count><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-11 01:21:10</sys_updated_on></x_snc_ec2_monito_0_ec2_instance></record_update>]]></payload>
+<payload_hash>-712256461</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>da10c1bf9fb322107f4460e2b824ab4e</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bbc846e0000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table/>
+<target_name>e4c4de439fb362107f4460e2b824ab8c</target_name>
+<type>EC2 Instance</type>
+<update_domain>global</update_domain>
+<update_guid>8237bc3bcb732210cccab1c630605d7f</update_guid>
+<update_guid_history>8237bc3bcb732210cccab1c630605d7f:-712256461,546470b3477322100766e74bd1e09149:-712256461</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_60a7120b9fb362107f4460e2b824abd4</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description/><local_or_existing>Local</local_or_existing><name>EC2RemediationHelper</name><operation display_value="execute">execute</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:29:43</sys_created_on><sys_id>60a7120b9fb362107f4460e2b824abd4</sys_id><sys_mod_count>0</sys_mod_count><sys_name>EC2RemediationHelper</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_60a7120b9fb362107f4460e2b824abd4</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:29:43</sys_updated_on><type display_value="client_callable_script_include">client_callable_script_include</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>-955729473</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>de1001fb9fb322107f4460e2b824abf7</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd4b5330000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>EC2RemediationHelper</table>
+<target_name>EC2RemediationHelper</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>054df4f735b32210224822d89b62605b</update_guid>
+<update_guid_history>054df4f735b32210224822d89b62605b:-955729473,a4a75e0bf9b3621009366e6a9bdf5147:-955729473</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+<sys_update_xml action="INSERT_OR_UPDATE">
+<action>INSERT_OR_UPDATE</action>
+<application display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</application>
+<category>customer</category>
+<comments/>
+<name>sys_security_acl_e61452039fb362107f4460e2b824abea</name>
+<payload><![CDATA[<?xml version="1.0" encoding="UTF-8"?><record_update table="sys_security_acl"><sys_security_acl action="INSERT_OR_UPDATE"><active>true</active><admin_overrides>true</admin_overrides><advanced>false</advanced><applies_to/><condition/><controlled_by_refs/><decision_type>allow</decision_type><description>Default access control on x_snc_ec2_monito_0_ec2_instance</description><local_or_existing>Local</local_or_existing><name>x_snc_ec2_monito_0_ec2_instance</name><operation display_value="read">read</operation><script/><security_attribute/><sys_class_name>sys_security_acl</sys_class_name><sys_created_by>admin</sys_created_by><sys_created_on>2025-09-10 01:14:17</sys_created_on><sys_id>e61452039fb362107f4460e2b824abea</sys_id><sys_mod_count>0</sys_mod_count><sys_name>x_snc_ec2_monito_0_ec2_instance</sys_name><sys_package display_value="EC2 Monitoring and Remediation" source="x_snc_ec2_monito_0">0870700f9ff322107f4460e2b824ab4c</sys_package><sys_policy/><sys_scope display_value="EC2 Monitoring and Remediation">0870700f9ff322107f4460e2b824ab4c</sys_scope><sys_update_name>sys_security_acl_e61452039fb362107f4460e2b824abea</sys_update_name><sys_updated_by>admin</sys_updated_by><sys_updated_on>2025-09-10 01:14:17</sys_updated_on><type display_value="record">record</type></sys_security_acl></record_update>]]></payload>
+<payload_hash>947858163</payload_hash>
+<remote_update_set display_value="ec2-remediation-system">1a1001fb9fb322107f4460e2b824abf4</remote_update_set>
+<replace_on_upgrade>false</replace_on_upgrade>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2025-09-12 03:02:42</sys_created_on>
+<sys_id>de10c1bf9fb322107f4460e2b824ab4d</sys_id>
+<sys_mod_count>0</sys_mod_count>
+<sys_recorded_at>1993bd673150000001</sys_recorded_at>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2025-09-12 03:02:42</sys_updated_on>
+<table>x_snc_ec2_monito_0_ec2_instance</table>
+<target_name>x_snc_ec2_monito_0_ec2_instance</target_name>
+<type>Access Control</type>
+<update_domain>global</update_domain>
+<update_guid>34bd783b09b32210affb2e38b4e0ccd0</update_guid>
+<update_guid_history>34bd783b09b32210affb2e38b4e0ccd0:947858163,ae14520337b3621091cd88fbf27126ec:947858163</update_guid_history>
+<update_set display_value=""/>
+<view/>
+</sys_update_xml>
+</unload>
